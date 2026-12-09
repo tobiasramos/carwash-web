@@ -1,36 +1,119 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Carwash Web — Sistema de Agendamento para Lava-Rápido
 
-## Getting Started
+Aplicação web desenvolvida em **Next.js** para gerenciamento completo de agendamentos de estética automotiva e lava-rápido, com área pública para consulta de serviços, painel do cliente e painel administrativo operacional.
 
-First, run the development server:
+---
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+## Funcionalidades
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### Área Pública e Autenticação
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- **Catálogo de Serviços:** visualização dos serviços disponíveis organizados por porte de veículo (`Hatch`, `Sedan`, `SUV/Caminhonete`, `Moto Baixa Cilindrada`, `Moto Alta Cilindrada` e `Pesado`).
+- **Autenticação e Sessão:** cadastro e login de usuários (`CLIENT` e `ADMIN`), exibição do perfil ativo na barra de navegação, sincronização entre abas/componentes e limpeza completa das credenciais ao sair (`logout`).
+- **Proteção de Rotas:** redirecionamento automático para `/login` quando não autenticado e separação de acesso entre perfis (`CLIENT` → `/dashboard` e `ADMIN` → `/admin`).
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### Área do Cliente (`/dashboard`)
 
-## Learn More
+- **Gestão de Veículos:** cadastro de múltiplos veículos com placa, marca, modelo, cor e porte (com exemplos dinâmicos por categoria), filtrando automaticamente os serviços compatíveis.
+- **Agendamento Inteligente:**
+  - Funcionamento de **segunda a sábado**, das **08:00 às 17:00**.
+  - Bloqueio de datas/horários passados e limite de agendamento de até **7 dias à frente**.
+  - Validação automática de conflitos de horário (`date`/`endTime`) e verificação da duração total do serviço antes do horário de fechamento.
+  - Aviso explícito no formulário, na confirmação e no histórico sobre a política de chegada com **10 minutos de antecedência**.
+- **Histórico e Cancelamento:** filtro por status (`Todos`, `Pendentes`, `Confirmados`, `Em lavagem`, `Concluídos`, `Cancelados`), exibição do horário limite de chegada (`HH:mm`) e cancelamento com confirmação.
 
-To learn more about Next.js, take a look at the following resources:
+### Painel Administrativo (`/admin`)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- **Controle Operacional da Agenda:** listagem geral de agendamentos com filtros por status e contagem em tempo real.
+- **Regra de Tolerância de Chegada (10 minutos):** ao confirmar a chegada de um agendamento (`PENDING` → `CONFIRMED`), o sistema valida se o veículo foi entregue com pelo menos **10 minutos de antecedência**; caso contrário, o agendamento é cancelado automaticamente com alerta ao operador.
+- **Fluxo de Atendimento:** atualização de status (`Pendente` → `Confirmado` → `Em lavagem` → `Concluído` / `Cancelado`).
+- **Catálogo de Serviços:** cadastro e exclusão de serviços por porte, duração e valor.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+---
 
-## Deploy on Vercel
+## Regras de Negócio
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+| Regra                        | Definição                                                                                                                                                        |
+| :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Dias de funcionamento**    | Segunda-feira a Sábado (fechado aos domingos)                                                                                                                    |
+| **Horário de atendimento**   | 08:00 às 17:00 (respeitando a duração total do serviço)                                                                                                          |
+| **Janela de agendamento**    | A partir do horário atual até no máximo **7 dias** à frente                                                                                                      |
+| **Tolerância de chegada**    | O cliente deve chegar com pelo menos **10 minutos de antecedência** para confirmar o agendamento; atrasos acima desse limite resultam em cancelamento automático |
+| **Compatibilidade de porte** | Os serviços exibidos no agendamento são filtrados conforme o porte do veículo selecionado                                                                        |
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+---
+
+## Como Usar (Fluxo do Sistema)
+
+### 1. Como Cliente
+
+1. **Crie uma conta ou faça login:** acesse `/register` para criar seu cadastro ou `/login` para entrar na plataforma.
+2. **Cadastre seu veículo:** em `/dashboard`, informe placa, porte, marca, modelo e cor do veículo.
+3. **Solicite o agendamento:** escolha o veículo, selecione um serviço compatível com o porte, defina a data e o horário desejado (segunda a sábado, das 08:00 às 17:00, em até 7 dias) e confirme a solicitação.
+4. **Compareça no horário limite:** chegue ao lava-rápido com pelo menos **10 minutos de antecedência** (conforme o horário exibido no seu histórico) para que o agendamento seja confirmado.
+
+### 2. Como Administrador
+
+1. **Acesse o painel operacional:** faça login com uma conta de perfil `ADMIN` para ser direcionado a `/admin`.
+2. **Cadastre os serviços:** na seção **Novo Serviço**, defina nome, descrição, preço, duração em minutos e porte do veículo atendido.
+3. **Gerencie a chegada e o atendimento:** na **Agenda Geral**, filtre os agendamentos por status e atualize o andamento:
+   - Ao alterar de **Pendente** para **Confirmado**, o sistema verifica automaticamente se faltam pelo menos 10 minutos para o horário agendado (cancelando caso esteja fora do prazo).
+   - Siga o fluxo **Confirmado** → **Em lavagem** → **Concluído** conforme o serviço é executado.
+
+---
+
+## Tecnologias Utilizadas
+
+- **Framework:** [Next.js](https://nextjs.org/) (App Router)
+- **Linguagem:** TypeScript
+- **Estilização:** Tailwind CSS
+- **Comunicação HTTP:** Fetch API encapsulada (`src/lib/api.ts`) com autenticação via Bearer Token
+
+---
+
+## Endpoints Consumidos da API
+
+| Método   | Rota                       | Descrição                                                                    | Acesso                |
+| :------- | :------------------------- | :--------------------------------------------------------------------------- | :-------------------- |
+| `POST`   | `/auth/register`           | Cadastro de novo usuário                                                     | Público               |
+| `POST`   | `/auth/login`              | Autenticação e retorno de token/perfil                                       | Público               |
+| `GET`    | `/services`                | Listagem de serviços cadastrados                                             | Público / Autenticado |
+| `POST`   | `/services`                | Cadastro de novo serviço                                                     | Admin                 |
+| `DELETE` | `/services/:id`            | Exclusão de serviço                                                          | Admin                 |
+| `GET`    | `/vehicles`                | Listagem dos veículos do usuário                                             | Cliente               |
+| `POST`   | `/vehicles`                | Cadastro de novo veículo                                                     | Cliente               |
+| `GET`    | `/appointments`            | Listagem de agendamentos (do cliente ou geral)                               | Cliente / Admin       |
+| `POST`   | `/appointments`            | Criação de novo agendamento                                                  | Cliente               |
+| `PATCH`  | `/appointments/:id/status` | Atualização de status (`CONFIRMED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`) | Cliente / Admin       |
+
+---
+
+## Estrutura do Projeto
+
+````text
+carwash-web/
+├── public/                     # Arquivos estáticos
+├── src/
+│   ├── app/
+│   │   ├── admin/              # Painel administrativo (/admin)
+│   │   ├── dashboard/          # Área do cliente (/dashboard)
+│   │   ├── login/              # Tela de login (/login)
+│   │   ├── register/           # Tela de cadastro (/register)
+│   │   ├── favicon.ico         # Ícone da aplicação
+│   │   ├── globals.css         # Estilos globais (Tailwind CSS)
+│   │   ├── layout.tsx          # Layout raiz da aplicação
+│   │   └── page.tsx            # Página inicial e vitrine de serviços
+│   ├── components/
+│   │   ├── Navbar/             # Barra de navegação e controle de sessão
+│   │   └── ServicesCatalog/    # Catálogo público de serviços
+│   └── lib/
+│       ├── api.ts              # Cliente HTTP e gerenciamento de token
+│       └── vehicleTypes.ts     # Mapeamento e formatação dos portes de veículos
+├── .env.local                  # Variáveis de ambiente (não versionado)
+├── .gitignore                  # Arquivos ignorados pelo Git
+├── AGENTS.md                   # Diretrizes técnicas e de arquitetura do projeto
+├── eslint.config.mjs           # Configuração do ESLint
+├── next.config.ts              # Configuração do Next.js
+├── package.json                # Dependências e scripts
+├── README.md                   # Documentação do projeto
+└── tsconfig.json               # Configuração do TypeScript
