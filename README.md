@@ -49,7 +49,7 @@ Acesse no navegador: `http://localhost:3000`
 - **Gestão de Veículos:** cadastro de múltiplos veículos com placa, marca, modelo, cor e porte (com exemplos dinâmicos por categoria), filtrando automaticamente os serviços compatíveis.
 - **Agendamento Inteligente:**
   - Funcionamento de **segunda a sábado**, das **08:00 às 17:00**.
-  - Bloqueio de datas/horários passados e limite de agendamento de até **7 dias à frente**.
+  - Bloqueio de datas e horários passados.
   - Validação automática de conflitos de horário (`date`/`endTime`) e verificação da duração total do serviço antes do horário de fechamento.
   - Aviso explícito no formulário, na confirmação e no histórico sobre a política de chegada com **10 minutos de antecedência**.
 - **Histórico e Cancelamento:** filtro por status (`Todos`, `Pendentes`, `Confirmados`, `Em lavagem`, `Concluídos`, `Cancelados`), exibição do horário limite de chegada (`HH:mm`) e cancelamento com confirmação.
@@ -69,7 +69,6 @@ Acesse no navegador: `http://localhost:3000`
 | :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Dias de funcionamento**    | Segunda-feira a Sábado (fechado aos domingos)                                                                                                                    |
 | **Horário de atendimento**   | 08:00 às 17:00 (respeitando a duração total do serviço)                                                                                                          |
-| **Janela de agendamento**    | A partir do horário atual até no máximo **7 dias** à frente                                                                                                      |
 | **Tolerância de chegada**    | O cliente deve chegar com pelo menos **10 minutos de antecedência** para confirmar o agendamento; atrasos acima desse limite resultam em cancelamento automático |
 | **Compatibilidade de porte** | Os serviços exibidos no agendamento são filtrados conforme o porte do veículo selecionado                                                                        |
 
@@ -81,7 +80,7 @@ Acesse no navegador: `http://localhost:3000`
 
 1. **Crie uma conta ou faça login:** acesse `/register` para criar seu cadastro ou `/login` para entrar na plataforma.
 2. **Cadastre seu veículo:** em `/dashboard`, informe placa, porte, marca, modelo e cor do veículo.
-3. **Solicite o agendamento:** escolha o veículo, selecione um serviço compatível com o porte, defina a data e o horário desejado (segunda a sábado, das 08:00 às 17:00, em até 7 dias) e confirme a solicitação.
+3. **Solicite o agendamento:** escolha o veículo, selecione um serviço compatível com o porte, defina a data e o horário desejado (segunda a sábado, das 08:00 às 17:00) e confirme a solicitação.
 4. **Compareça no horário limite:** chegue ao lava-rápido com pelo menos **10 minutos de antecedência** (conforme o horário exibido no seu histórico) para que o agendamento seja confirmado.
 
 ### 2. Como Administrador
