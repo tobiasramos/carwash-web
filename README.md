@@ -4,6 +4,38 @@ Aplicação web desenvolvida em **Next.js** para gerenciamento completo de agend
 
 ---
 
+## Como Executar Localmente
+
+### Pré-requisitos
+
+- **Node.js** 20 ou superior
+- **npm**, **yarn**, **pnpm** ou **bun**
+- Backend da API do Lava-Rápido em execução
+
+### Passo 1: Clonar o repositório
+
+`git clone https://github.com/tobiasramos/carwash-web.git`
+`cd carwash-web`
+
+### Passo 2: Instalar as dependências
+
+`npm install`
+
+### Passo 3: Configurar variáveis de ambiente
+
+Crie um arquivo `.env.local` na raiz do projeto com a URL do backend:
+`NEXT_PUBLIC_API_URL=http://localhost:3333`
+
+_(Ajuste a porta ou URL conforme o endereço da sua API.)_
+
+### Passo 4: Rodar o projeto
+
+`npm run dev`
+
+Acesse no navegador: `http://localhost:3000`
+
+---
+
 ## Funcionalidades
 
 ### Área Pública e Autenticação
@@ -68,6 +100,7 @@ Aplicação web desenvolvida em **Next.js** para gerenciamento completo de agend
 - **Linguagem:** TypeScript
 - **Estilização:** Tailwind CSS
 - **Comunicação HTTP:** Fetch API encapsulada (`src/lib/api.ts`) com autenticação via Bearer Token
+- **Inteligência Artificial:** IA Gemini (apoio na estruturação, documentação e recursos inteligentes da aplicação)
 
 ---
 
@@ -90,30 +123,35 @@ Aplicação web desenvolvida em **Next.js** para gerenciamento completo de agend
 
 ## Estrutura do Projeto
 
-````text
-carwash-web/
-├── public/                     # Arquivos estáticos
-├── src/
-│   ├── app/
-│   │   ├── admin/              # Painel administrativo (/admin)
-│   │   ├── dashboard/          # Área do cliente (/dashboard)
-│   │   ├── login/              # Tela de login (/login)
-│   │   ├── register/           # Tela de cadastro (/register)
-│   │   ├── favicon.ico         # Ícone da aplicação
-│   │   ├── globals.css         # Estilos globais (Tailwind CSS)
-│   │   ├── layout.tsx          # Layout raiz da aplicação
-│   │   └── page.tsx            # Página inicial e vitrine de serviços
-│   ├── components/
-│   │   ├── Navbar/             # Barra de navegação e controle de sessão
-│   │   └── ServicesCatalog/    # Catálogo público de serviços
-│   └── lib/
-│       ├── api.ts              # Cliente HTTP e gerenciamento de token
-│       └── vehicleTypes.ts     # Mapeamento e formatação dos portes de veículos
-├── .env.local                  # Variáveis de ambiente (não versionado)
-├── .gitignore                  # Arquivos ignorados pelo Git
-├── AGENTS.md                   # Diretrizes técnicas e de arquitetura do projeto
-├── eslint.config.mjs           # Configuração do ESLint
-├── next.config.ts              # Configuração do Next.js
-├── package.json                # Dependências e scripts
-├── README.md                   # Documentação do projeto
-└── tsconfig.json               # Configuração do TypeScript
+- `public/` — Arquivos estáticos
+- `src/app/admin/` — Painel administrativo (`/admin`)
+- `src/app/dashboard/` — Área do cliente (`/dashboard`)
+- `src/app/login/` — Tela de login (`/login`)
+- `src/app/register/` — Tela de cadastro (`/register`)
+- `src/app/favicon.ico` — Ícone da aplicação
+- `src/app/globals.css` — Estilos globais (Tailwind CSS)
+- `src/app/layout.tsx` — Layout raiz da aplicação
+- `src/app/page.tsx` — Página inicial e vitrine de serviços
+- `src/components/Navbar/` — Barra de navegação e controle de sessão
+- `src/components/ServicesCatalog/` — Catálogo público de serviços
+- `src/lib/api.ts` — Cliente HTTP e gerenciamento de token
+- `src/lib/vehicleTypes.ts` — Mapeamento e formatação dos portes de veículos
+- `.env.local` — Variáveis de ambiente (não versionado)
+- `.gitignore` — Arquivos ignorados pelo Git
+- `AGENTS.md` — Diretrizes técnicas e de arquitetura do projeto
+- `eslint.config.mjs` — Configuração do ESLint
+- `next.config.ts` — Configuração do Next.js
+- `package.json` — Dependências e scripts
+- `README.md` — Documentação do projeto
+- `tsconfig.json` — Configuração do TypeScript
+
+---
+
+## Scripts Disponíveis
+
+| Comando         | Descrição                                            |
+| :-------------- | :--------------------------------------------------- |
+| `npm run dev`   | Inicia o servidor em modo de desenvolvimento         |
+| `npm run build` | Gera a versão otimizada de produção                  |
+| `npm run start` | Inicia o servidor em modo de produção (após o build) |
+| `npm run lint`  | Executa a verificação de código com ESLint           |
