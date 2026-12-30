@@ -2,18 +2,37 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import {
+  AlertCircle,
+  CalendarClock,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  Info,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { apiFetch, getToken } from "@/src/lib/api";
 import {
   VEHICLE_TYPE_OPTIONS,
   formatVehicleType,
 } from "@/src/lib/vehicleTypes";
+import { VehicleIcon } from "@/src/components/VehicleIcon/VehicleIcon";
+import {
+  APPOINTMENT_STATUS_OPTIONS,
+  StatusLabel,
+  type AppointmentStatus,
+} from "@/src/components/StatusBadge/StatusBadge";
+import { ModalSheet } from "@/src/components/ModalSheet/ModalSheet";
+import { getServiceIcon } from "@/src/lib/serviceIcons";
 
 interface Vehicle {
   id: string;
   plate: string;
   brand?: string;
   model: string;
-  color?: string;
+  color?: string | null;
   type: string;
 }
 
@@ -26,13 +45,6 @@ interface ServiceItem {
   vehicleType: string;
 }
 
-type AppointmentStatus =
-  | "PENDING"
-  | "CONFIRMED"
-  | "IN_PROGRESS"
-  | "COMPLETED"
-  | "CANCELLED";
-
 interface Appointment {
   id: string;
   date?: string;
@@ -44,6 +56,15 @@ interface Appointment {
   service: ServiceItem;
 }
 
+interface DateOption {
+  key: string;
+  weekdayShort: string;
+  dayNumber: string;
+  monthShort: string;
+  label: string;
+  date: Date;
+}
+
 const OPEN_HOUR = 8;
 const CLOSE_HOUR = 17;
 const MAX_DAYS_AHEAD = 7;
@@ -51,33 +72,88 @@ const ONE_WEEK_MS = MAX_DAYS_AHEAD * 24 * 60 * 60 * 1000;
 const ARRIVAL_TOLERANCE_MIN = 10;
 const ARRIVAL_TOLERANCE_MS = ARRIVAL_TOLERANCE_MIN * 60 * 1000;
 
-const STATUS_LABELS: Record<
-  AppointmentStatus,
-  { label: string; style: string }
-> = {
-  PENDING: { label: "Pendente", style: "bg-amber-100 text-amber-800" },
-  CONFIRMED: { label: "Confirmado", style: "bg-blue-100 text-blue-800" },
-  IN_PROGRESS: { label: "Em lavagem", style: "bg-purple-100 text-purple-800" },
-  COMPLETED: { label: "Concluído", style: "bg-emerald-100 text-emerald-800" },
-  CANCELLED: { label: "Cancelado", style: "bg-zinc-200 text-zinc-700" },
-};
-
 const FILTER_TABS: { key: "ALL" | AppointmentStatus; label: string }[] = [
   { key: "ALL", label: "Todos" },
-  { key: "PENDING", label: "Pendentes" },
-  { key: "CONFIRMED", label: "Confirmados" },
-  { key: "IN_PROGRESS", label: "Em lavagem" },
-  { key: "COMPLETED", label: "Concluídos" },
-  { key: "CANCELLED", label: "Cancelados" },
+  ...APPOINTMENT_STATUS_OPTIONS.map((opt) => ({
+    key: opt.value,
+    label: opt.pluralLabel,
+  })),
 ];
 
 function getAppointmentDateRaw(apt: Appointment): string | undefined {
   return apt.date ?? apt.scheduledAt;
 }
 
-function toDateTimeLocalValue(date: Date): string {
-  const offsetMs = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offsetMs).toISOString().slice(0, 16);
+function getDateKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function buildAvailableDateOptions(): DateOption[] {
+  const options: DateOption[] = [];
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  for (let offset = 0; offset <= MAX_DAYS_AHEAD; offset += 1) {
+    const candidate = new Date(today);
+    candidate.setDate(today.getDate() + offset);
+    if (candidate.getDay() === 0) continue;
+
+    const weekdayShort = candidate
+      .toLocaleDateString("pt-BR", { weekday: "short" })
+      .replace(".", "");
+    const dayNumber = String(candidate.getDate()).padStart(2, "0");
+    const monthShort = candidate
+      .toLocaleDateString("pt-BR", { month: "short" })
+      .replace(".", "");
+
+    const label =
+      offset === 0
+        ? "Hoje"
+        : offset === 1
+          ? "Amanhã"
+          : `${weekdayShort}, ${dayNumber}/${String(candidate.getMonth() + 1).padStart(2, "0")}`;
+
+    options.push({
+      key: getDateKey(candidate),
+      weekdayShort: offset === 0 ? "Hoje" : weekdayShort,
+      dayNumber,
+      monthShort,
+      label,
+      date: candidate,
+    });
+  }
+
+  return options;
+}
+
+function buildTimeSlots(): string[] {
+  const slots: string[] = [];
+  for (let hour = OPEN_HOUR; hour < CLOSE_HOUR; hour += 1) {
+    slots.push(`${String(hour).padStart(2, "0")}:00`);
+    slots.push(`${String(hour).padStart(2, "0")}:30`);
+  }
+  return slots;
+}
+
+const TIME_SLOTS = buildTimeSlots();
+
+function combineDateAndTime(dateKey: string, timeStr: string): Date | null {
+  if (!dateKey || !timeStr) return null;
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const [hh, mm] = timeStr.split(":").map(Number);
+  if (
+    Number.isNaN(y) ||
+    Number.isNaN(m) ||
+    Number.isNaN(d) ||
+    Number.isNaN(hh) ||
+    Number.isNaN(mm)
+  ) {
+    return null;
+  }
+  return new Date(y, m - 1, d, hh, mm, 0, 0);
 }
 
 function getVehicleFieldHints(type: string) {
@@ -105,56 +181,40 @@ function getVehicleFieldHints(type: string) {
   };
 }
 
-function validateAppointmentSlot(
-  dateTimeLocal: string,
+function validateAppointmentDate(
+  parsed: Date | null,
   appointments: Appointment[],
   selectedService?: ServiceItem,
 ): string | null {
-  if (!dateTimeLocal) {
-    return "Selecione a data e o horário do agendamento.";
-  }
-
-  const parsed = new Date(dateTimeLocal);
-  if (Number.isNaN(parsed.getTime())) {
-    return "Data e hora inválidas.";
+  if (!parsed || Number.isNaN(parsed.getTime())) {
+    return "Selecione uma data e um horário disponíveis.";
   }
 
   const now = new Date();
   if (parsed.getTime() < now.getTime()) {
-    return "Não é permitido agendar em datas ou horários que já passaram.";
+    return "Este horário já passou.";
   }
 
   const maxAllowed = new Date(now.getTime() + ONE_WEEK_MS);
   if (parsed.getTime() > maxAllowed.getTime()) {
-    return `Você só pode agendar com até ${MAX_DAYS_AHEAD} dias de antecedência (máximo: ${maxAllowed.toLocaleString(
-      "pt-BR",
-      { dateStyle: "short", timeStyle: "short" },
-    )}).`;
+    return `Agendamentos permitidos com até ${MAX_DAYS_AHEAD} dias de antecedência.`;
   }
 
-  const dayOfWeek = parsed.getDay();
-  if (dayOfWeek === 0) {
-    return "O atendimento funciona de segunda a sábado.";
+  if (parsed.getDay() === 0) {
+    return "Atendimento de segunda a sábado.";
   }
 
-  const hours = parsed.getHours();
-  const minutes = parsed.getMinutes();
-  const totalMinutes = hours * 60 + minutes;
+  const totalMinutes = parsed.getHours() * 60 + parsed.getMinutes();
   const openMinutes = OPEN_HOUR * 60;
   const closeMinutes = CLOSE_HOUR * 60;
 
   if (totalMinutes < openMinutes || totalMinutes > closeMinutes) {
-    return `Só é possível selecionar horário das ${String(OPEN_HOUR).padStart(
-      2,
-      "0",
-    )}:00 às ${String(CLOSE_HOUR).padStart(2, "0")}:00 (segunda a sábado).`;
+    return `Horário entre ${String(OPEN_HOUR).padStart(2, "0")}:00 e ${String(CLOSE_HOUR).padStart(2, "0")}:00.`;
   }
 
   const durationMin = selectedService?.durationMin ?? 30;
   if (totalMinutes + durationMin > closeMinutes) {
-    return `Esse serviço tem duração de ${durationMin} min e ultrapassaria o encerramento às ${String(
-      CLOSE_HOUR,
-    ).padStart(2, "0")}:00.`;
+    return `Excede o fechamento às ${String(CLOSE_HOUR).padStart(2, "0")}:00.`;
   }
 
   const startMs = parsed.getTime();
@@ -175,7 +235,7 @@ function validateAppointmentSlot(
   });
 
   if (hasConflict) {
-    return "Esse horário já tem agendamento. Escolha outra data ou horário disponível.";
+    return "Horário ocupado.";
   }
 
   return null;
@@ -197,40 +257,30 @@ export default function DashboardPage() {
   );
   const [lastUpdatedId, setLastUpdatedId] = useState<string | null>(null);
 
-  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  // Modals / Bottom Sheets
+  const [vehicleModalOpen, setVehicleModalOpen] = useState(false);
+  const [selectedAppointment, setSelectedAppointment] =
+    useState<Appointment | null>(null);
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
 
+  // Vehicle form
   const [plate, setPlate] = useState("");
   const [brand, setBrand] = useState("");
   const [model, setModel] = useState("");
   const [color, setColor] = useState("");
   const [vehicleType, setVehicleType] = useState("CAR_SEDAN");
+  const [vehicleFormError, setVehicleFormError] = useState<string | null>(null);
   const [savingVehicle, setSavingVehicle] = useState(false);
 
+  // Booking form with quick date/time picker
   const [selectedVehicleId, setSelectedVehicleId] = useState("");
   const [selectedServiceId, setSelectedServiceId] = useState("");
-  const [appointmentDate, setAppointmentDate] = useState("");
+  const [dateOptions, setDateOptions] = useState<DateOption[]>([]);
+  const [selectedDateKey, setSelectedDateKey] = useState("");
+  const [selectedTime, setSelectedTime] = useState("");
   const [notes, setNotes] = useState("");
   const [savingAppointment, setSavingAppointment] = useState(false);
-
-  const [dateBounds, setDateBounds] = useState<{ min: string; max: string }>({
-    min: "",
-    max: "",
-  });
-
-  const refreshDateBounds = useCallback(() => {
-    const current = new Date();
-    setDateBounds({
-      min: toDateTimeLocalValue(current),
-      max: toDateTimeLocalValue(new Date(current.getTime() + ONE_WEEK_MS)),
-    });
-  }, []);
-
-  useEffect(() => {
-    refreshDateBounds();
-    const interval = window.setInterval(refreshDateBounds, 60_000);
-    return () => window.clearInterval(interval);
-  }, [refreshDateBounds]);
 
   const vehicleHints = useMemo(
     () => getVehicleFieldHints(vehicleType),
@@ -252,7 +302,9 @@ export default function DashboardPage() {
       setAppointments(appointmentsData);
 
       if (vehiclesData.length > 0) {
-        setSelectedVehicleId((prev) => prev || vehiclesData[0].id);
+        setSelectedVehicleId((prev) =>
+          vehiclesData.some((v) => v.id === prev) ? prev : vehiclesData[0].id,
+        );
       }
     } catch (err) {
       setError(
@@ -266,11 +318,27 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
+    const initialDates = buildAvailableDateOptions();
+    const frame = window.requestAnimationFrame(() => {
+      setDateOptions(initialDates);
+      if (initialDates.length > 0) {
+        setSelectedDateKey((prev) => prev || initialDates[0].key);
+      }
+    });
+
     if (!getToken()) {
       router.replace("/login");
-      return;
+      return () => window.cancelAnimationFrame(frame);
     }
-    loadAll();
+
+    const loadFrame = window.requestAnimationFrame(() => {
+      void loadAll();
+    });
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.cancelAnimationFrame(loadFrame);
+    };
   }, [loadAll, router]);
 
   const compatibleServices = useMemo(() => {
@@ -281,52 +349,84 @@ export default function DashboardPage() {
     );
   }, [vehicles, services, selectedVehicleId]);
 
-  const chosenService = useMemo(
-    () => compatibleServices.find((s) => s.id === selectedServiceId),
-    [compatibleServices, selectedServiceId],
-  );
-
-  useEffect(() => {
-    if (compatibleServices.length > 0) {
-      const stillValid = compatibleServices.some(
-        (s) => s.id === selectedServiceId,
-      );
-      if (!stillValid) {
-        setSelectedServiceId(compatibleServices[0].id);
-      }
-    } else {
-      setSelectedServiceId("");
-    }
+  const resolvedServiceId = useMemo(() => {
+    if (compatibleServices.length === 0) return "";
+    return compatibleServices.some((s) => s.id === selectedServiceId)
+      ? selectedServiceId
+      : compatibleServices[0].id;
   }, [compatibleServices, selectedServiceId]);
 
-  useEffect(() => {
-    if (!appointmentDate) return;
-    setError(
-      validateAppointmentSlot(appointmentDate, appointments, chosenService),
-    );
-  }, [appointmentDate, appointments, chosenService]);
+  const chosenService = useMemo(
+    () => compatibleServices.find((s) => s.id === resolvedServiceId),
+    [compatibleServices, resolvedServiceId],
+  );
+
+  const slotStatuses = useMemo(() => {
+    if (!selectedDateKey) return [];
+    return TIME_SLOTS.map((time) => {
+      const parsed = combineDateAndTime(selectedDateKey, time);
+      const reason = validateAppointmentDate(parsed, appointments, chosenService);
+      return {
+        time,
+        disabled: Boolean(reason),
+        reason,
+      };
+    });
+  }, [selectedDateKey, appointments, chosenService]);
+
+  const activeTime = useMemo(() => {
+    const found = slotStatuses.find((s) => s.time === selectedTime);
+    if (found && !found.disabled) return selectedTime;
+    return "";
+  }, [slotStatuses, selectedTime]);
 
   const filteredAppointments = useMemo(() => {
     if (statusFilter === "ALL") return appointments;
     return appointments.filter((apt) => apt.status === statusFilter);
   }, [appointments, statusFilter]);
 
+  const activeCount = useMemo(
+    () =>
+      appointments.filter(
+        (apt) =>
+          apt.status === "PENDING" ||
+          apt.status === "CONFIRMED" ||
+          apt.status === "IN_PROGRESS",
+      ).length,
+    [appointments],
+  );
+
   async function handleCreateVehicle(e: FormEvent) {
     e.preventDefault();
-    setError(null);
+    setVehicleFormError(null);
     setFeedback(null);
-    setSavingVehicle(true);
 
+    const normalizedPlate = plate.toUpperCase().trim();
+    if (normalizedPlate.length < 7 || normalizedPlate.length > 8) {
+      setVehicleFormError("A placa deve ter entre 7 e 8 caracteres.");
+      return;
+    }
+
+    if (!brand.trim() || !model.trim()) {
+      setVehicleFormError("Informe a marca e o modelo do veículo.");
+      return;
+    }
+
+    setSavingVehicle(true);
     try {
+      const payload: Record<string, string> = {
+        plate: normalizedPlate,
+        brand: brand.trim(),
+        model: model.trim(),
+        type: vehicleType,
+      };
+      if (color.trim()) {
+        payload.color = color.trim();
+      }
+
       const created = await apiFetch<Vehicle>("/vehicles", {
         method: "POST",
-        body: JSON.stringify({
-          plate: plate.toUpperCase().trim(),
-          brand: brand.trim(),
-          model: model.trim(),
-          color: color.trim(),
-          type: vehicleType,
-        }),
+        body: JSON.stringify(payload),
       });
 
       setPlate("");
@@ -334,10 +434,11 @@ export default function DashboardPage() {
       setModel("");
       setColor("");
       setSelectedVehicleId(created.id);
+      setVehicleModalOpen(false);
       setFeedback("Veículo cadastrado com sucesso!");
       await loadAll();
     } catch (err) {
-      setError(
+      setVehicleFormError(
         err instanceof Error ? err.message : "Erro ao cadastrar veículo.",
       );
     } finally {
@@ -350,24 +451,24 @@ export default function DashboardPage() {
     setError(null);
     setFeedback(null);
 
-    if (!selectedVehicleId || !selectedServiceId) {
+    if (!selectedVehicleId || !resolvedServiceId) {
       setError("Selecione o veículo e o serviço.");
       return;
     }
 
-    const slotError = validateAppointmentSlot(
-      appointmentDate,
+    const scheduledDate = combineDateAndTime(selectedDateKey, activeTime);
+    const slotError = validateAppointmentDate(
+      scheduledDate,
       appointments,
       chosenService,
     );
-    if (slotError) {
-      setError(slotError);
+    if (slotError || !scheduledDate) {
+      setError(slotError || "Selecione um dia e um horário disponíveis.");
       return;
     }
 
     setSavingAppointment(true);
     try {
-      const scheduledDate = new Date(appointmentDate);
       const isoDate = scheduledDate.toISOString();
       const arrivalDeadline = new Date(
         scheduledDate.getTime() - ARRIVAL_TOLERANCE_MS,
@@ -380,16 +481,16 @@ export default function DashboardPage() {
         method: "POST",
         body: JSON.stringify({
           vehicleId: selectedVehicleId,
-          serviceId: selectedServiceId,
+          serviceId: resolvedServiceId,
           scheduledAt: isoDate,
           ...(notes.trim() ? { notes: notes.trim() } : {}),
         }),
       });
 
-      setAppointmentDate("");
+      setSelectedTime("");
       setNotes("");
       setFeedback(
-        `Agendamento registrado! Atenção: ele só será confirmado quando você chegar ao lava-rápido até às ${arrivalDeadline} (${ARRIVAL_TOLERANCE_MIN} minutos antes do horário da lavagem).`,
+        `Agendamento solicitado! Chegue até às ${arrivalDeadline} (${ARRIVAL_TOLERANCE_MIN} min antes) para confirmar.`,
       );
       await loadAll();
     } catch (err) {
@@ -417,7 +518,8 @@ export default function DashboardPage() {
         method: "PATCH",
         body: JSON.stringify({ status: "CANCELLED" }),
       });
-      setConfirmCancelId(null);
+      setConfirmCancelOpen(false);
+      setSelectedAppointment(null);
       setLastUpdatedId(id);
       setFeedback("Agendamento cancelado com sucesso.");
       await loadAll();
@@ -463,410 +565,898 @@ export default function DashboardPage() {
   }
 
   return (
-    <main className="mx-auto min-h-screen max-w-5xl px-4 py-10">
-      <div className="mb-8 border-b border-zinc-200 pb-5">
-        <h1 className="text-2xl font-bold text-zinc-900">
-          Minha Área — Lava-Rápido
-        </h1>
-        <p className="text-sm text-zinc-600">
-          Gerencie seus veículos, agende lavagens e acompanhe seu histórico.
-        </p>
+    <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
+      {/* Page Header */}
+      <div className="mb-6 flex flex-col gap-4 border-b border-slate-200 pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+            Meu Painel
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Gerencie seus veículos, reserve horários e acompanhe suas lavagens.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            aria-label="Atualizar dados"
+            className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setVehicleFormError(null);
+              setVehicleModalOpen(true);
+            }}
+            className="inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800 sm:flex-none"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Novo veículo</span>
+          </button>
+        </div>
       </div>
 
+      {/* Feedback & Error Alerts */}
       {error && (
         <div
           role="alert"
-          className="mb-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
+          className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
         >
-          {error}
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
         </div>
       )}
 
       {feedback && (
-        <div className="mb-6 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
-          {feedback}
+        <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
+          <CheckCircle2
+            className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
+            aria-hidden="true"
+          />
+          <span>{feedback}</span>
         </div>
       )}
 
       {loading ? (
-        <p className="text-sm text-zinc-500">Carregando seus dados...</p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="h-48 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+          <div className="h-48 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+        </div>
       ) : (
-        <div className="space-y-10">
-          <div className="grid gap-6 lg:grid-cols-2">
-            <section className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm">
-              <h2 className="text-lg font-semibold text-zinc-900">
-                Meus Veículos
-              </h2>
-              <p className="text-xs text-zinc-500">
-                Cadastre um veículo para liberar os serviços compatíveis.
+        <div className="space-y-8">
+          {/* Compact 2-column summary strip */}
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:max-w-md">
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-4">
+              <p className="text-xs font-medium text-slate-500">Veículos</p>
+              <p className="mt-1 font-display text-2xl font-bold text-slate-900 tabular-nums">
+                {vehicles.length}
               </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-4">
+              <p className="text-xs font-medium text-slate-500">
+                Reservas ativas
+              </p>
+              <p className="mt-1 font-display text-2xl font-bold text-slate-900 tabular-nums">
+                {activeCount}
+              </p>
+            </div>
+          </div>
 
-              {vehicles.length > 0 && (
-                <ul className="mt-4 divide-y divide-zinc-100 rounded-lg border border-zinc-200">
-                  {vehicles.map((v) => (
-                    <li
-                      key={v.id}
-                      className="flex items-center justify-between px-3 py-2 text-sm"
-                    >
-                      <div>
-                        <span className="font-semibold text-zinc-900">
-                          {v.brand ? `${v.brand} ` : ""}
-                          {v.model}
-                        </span>{" "}
-                        {v.color && (
-                          <span className="text-zinc-500">({v.color})</span>
-                        )}
-                      </div>
-                      <span className="rounded bg-zinc-100 px-2 py-0.5 font-mono text-xs text-zinc-700">
-                        {v.plate} · {formatVehicleType(v.type)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              <form onSubmit={handleCreateVehicle} className="mt-4 space-y-3">
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700">
-                      Placa
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="ABC1D23"
-                      value={plate}
-                      onChange={(e) => setPlate(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm uppercase"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700">
-                      Porte
-                    </label>
-                    <select
-                      value={vehicleType}
-                      onChange={(e) => setVehicleType(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm"
-                    >
-                      {VEHICLE_TYPE_OPTIONS.map((t) => (
-                        <option key={t.value} value={t.value}>
-                          {t.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700">
-                      Marca
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder={vehicleHints.brandPlaceholder}
-                      value={brand}
-                      onChange={(e) => setBrand(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700">
-                      Modelo
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder={vehicleHints.modelPlaceholder}
-                      value={model}
-                      onChange={(e) => setModel(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-                    />
-                  </div>
-                </div>
-
+          <div className="grid gap-6 lg:grid-cols-12">
+            {/* Left Column: Meus Veículos */}
+            <section className="space-y-4 lg:col-span-5">
+              <div className="flex items-center justify-between">
                 <div>
-                  <label className="block text-xs font-medium text-zinc-700">
-                    Cor
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder={vehicleHints.colorPlaceholder}
-                    value={color}
-                    onChange={(e) => setColor(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-                  />
+                  <h2 className="font-display text-lg font-bold tracking-tight text-slate-900">
+                    Meus Veículos
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Toque para selecionar o veículo do agendamento.
+                  </p>
                 </div>
-
                 <button
-                  type="submit"
-                  disabled={savingVehicle}
-                  className="w-full cursor-pointer rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  type="button"
+                  onClick={() => {
+                    setVehicleFormError(null);
+                    setVehicleModalOpen(true);
+                  }}
+                  className="inline-flex min-h-[40px] cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-[#0369a1] hover:bg-sky-50"
                 >
-                  {savingVehicle ? "Salvando..." : "Adicionar veículo"}
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  Adicionar
                 </button>
-              </form>
-            </section>
-
-            <section className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm">
-              <h2 className="text-lg font-semibold text-zinc-900">
-                Novo Agendamento
-              </h2>
-              <p className="text-xs text-zinc-500">
-                Seg a Sáb · 08:00 às 17:00.
-              </p>
-
-              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                <strong>Importante:</strong> Seu agendamento só será{" "}
-                <strong>confirmado</strong> quando você chegar ao lava-rápido
-                com pelo menos{" "}
-                <strong>{ARRIVAL_TOLERANCE_MIN} minutos de antecedência</strong>{" "}
-                do horário marcado. Caso chegue faltando menos de{" "}
-                {ARRIVAL_TOLERANCE_MIN} minutos, o agendamento será cancelado.
               </div>
 
               {vehicles.length === 0 ? (
-                <p className="mt-6 rounded-lg border border-dashed border-zinc-300 p-4 text-sm text-zinc-500">
-                  Cadastre pelo menos um veículo ao lado para fazer seu primeiro
-                  agendamento.
+                <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center">
+                  <p className="text-sm font-medium text-slate-700">
+                    Nenhum veículo cadastrado ainda.
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Cadastre um veículo para liberar os serviços compatíveis.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVehicleFormError(null);
+                      setVehicleModalOpen(true);
+                    }}
+                    className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#0369a1] px-4 text-sm font-semibold text-white hover:bg-[#075985]"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    Cadastrar veículo
+                  </button>
+                </div>
+              ) : (
+                <div className="grid gap-3">
+                  {vehicles.map((v) => {
+                    const selected = v.id === selectedVehicleId;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => setSelectedVehicleId(v.id)}
+                        className={`flex min-h-[68px] w-full cursor-pointer items-center gap-3.5 rounded-2xl border p-4 text-left transition-all ${
+                          selected
+                            ? "border-[#0369a1] bg-sky-50/60 ring-1 ring-[#0369a1]"
+                            : "border-slate-200 bg-white hover:border-slate-300"
+                        }`}
+                      >
+                        <div
+                          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                            selected
+                              ? "bg-[#0369a1] text-white"
+                              : "bg-slate-100 text-slate-600"
+                          }`}
+                        >
+                          <VehicleIcon type={v.type} className="h-6 w-8" />
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold text-slate-900">
+                            {v.brand ? `${v.brand} ` : ""}
+                            {v.model}
+                            {v.color ? (
+                              <span className="font-normal text-slate-500">
+                                {" "}
+                                · {v.color}
+                              </span>
+                            ) : null}
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            <span className="font-mono font-medium text-slate-700">
+                              {v.plate}
+                            </span>{" "}
+                            · {formatVehicleType(v.type)}
+                          </p>
+                        </div>
+
+                        {selected && (
+                          <CheckCircle2
+                            className="h-5 w-5 shrink-0 text-sky-600"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Right Column: Quick Booking with Date/Time Selectors */}
+            <section className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 lg:col-span-7">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-bold tracking-tight text-slate-900">
+                    Novo Agendamento
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Seg a Sáb · 08:00 às 17:00
+                  </p>
+                </div>
+                <CalendarClock
+                  className="h-5 w-5 shrink-0 text-sky-600"
+                  aria-hidden="true"
+                />
+              </div>
+
+              <div className="mt-4 flex items-start gap-2.5 rounded-xl bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
+                <Info
+                  className="mt-0.5 h-4 w-4 shrink-0 text-amber-600"
+                  aria-hidden="true"
+                />
+                <span>
+                  O agendamento só é confirmado ao chegar com pelo menos{" "}
+                  <strong>
+                    {ARRIVAL_TOLERANCE_MIN} minutos de antecedência
+                  </strong>
+                  .
+                </span>
+              </div>
+
+              {vehicles.length === 0 ? (
+                <p className="mt-5 rounded-xl border border-dashed border-slate-300 p-5 text-center text-sm text-slate-500">
+                  Cadastre um veículo primeiro para escolher serviço e horário.
                 </p>
               ) : (
                 <form
                   onSubmit={handleCreateAppointment}
-                  className="mt-4 space-y-3"
+                  className="mt-5 space-y-5"
                 >
+                  {/* Service Selector */}
                   <div>
-                    <label className="block text-xs font-medium text-zinc-700">
-                      Veículo
-                    </label>
-                    <select
-                      value={selectedVehicleId}
-                      onChange={(e) => setSelectedVehicleId(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm"
+                    <label
+                      htmlFor="booking-service"
+                      className="block text-xs font-semibold text-slate-700"
                     >
-                      {vehicles.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.brand ? `${v.brand} ` : ""}
-                          {v.model} ({v.plate}) — {formatVehicleType(v.type)}
-                        </option>
-                      ))}
-                    </select>
+                      Serviço compatível
+                    </label>
+                    {compatibleServices.length === 0 ? (
+                      <p className="mt-1.5 rounded-xl border border-dashed border-slate-300 p-3.5 text-xs text-slate-500">
+                        Nenhum serviço cadastrado para este porte de veículo.
+                      </p>
+                    ) : (
+                      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                        {compatibleServices.map((srv) => {
+                          const ServiceIcon = getServiceIcon(
+                            srv.name,
+                            srv.vehicleType,
+                          );
+                          const active = srv.id === resolvedServiceId;
+                          return (
+                            <button
+                              key={srv.id}
+                              type="button"
+                              onClick={() => setSelectedServiceId(srv.id)}
+                              className={`flex min-h-[60px] cursor-pointer items-center gap-3 rounded-xl border p-3 text-left transition-colors ${
+                                active
+                                  ? "border-[#0369a1] bg-sky-50/70 ring-1 ring-[#0369a1]"
+                                  : "border-slate-200 bg-white hover:border-slate-300"
+                              }`}
+                            >
+                              <span
+                                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                                  active
+                                    ? "bg-[#0369a1] text-white"
+                                    : "bg-slate-100 text-slate-600"
+                                }`}
+                              >
+                                <ServiceIcon
+                                  className="h-4 w-4"
+                                  aria-hidden="true"
+                                />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-xs font-semibold text-slate-900">
+                                  {srv.name}
+                                </p>
+                                <p className="mt-0.5 font-mono text-xs text-slate-600 tabular-nums">
+                                  {formatCurrency(srv.price)} · {srv.durationMin}{" "}
+                                  min
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
+                  {/* Quick Horizontal Date Selector */}
                   <div>
-                    <label className="block text-xs font-medium text-zinc-700">
-                      Serviço
-                    </label>
-                    <select
-                      value={selectedServiceId}
-                      onChange={(e) => setSelectedServiceId(e.target.value)}
-                      disabled={compatibleServices.length === 0}
-                      className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm"
+                    <p className="text-xs font-semibold text-slate-700">
+                      Escolha o dia
+                    </p>
+                    <div
+                      role="group"
+                      aria-label="Selecionar data"
+                      className="no-scrollbar -mx-5 mt-2 flex gap-2 overflow-x-auto px-5 pb-1 sm:mx-0 sm:px-0"
                     >
-                      {compatibleServices.length === 0 ? (
-                        <option value="">
-                          Nenhum serviço cadastrado para este porte
-                        </option>
-                      ) : (
-                        compatibleServices.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name} — {formatCurrency(s.price)} (
-                            {s.durationMin} min)
-                          </option>
-                        ))
+                      {dateOptions.map((opt) => {
+                        const active = opt.key === selectedDateKey;
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => {
+                              setSelectedDateKey(opt.key);
+                              setSelectedTime("");
+                              setError(null);
+                            }}
+                            className={`flex min-h-[64px] min-w-[66px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-xl border px-3 py-2 transition-colors ${
+                              active
+                                ? "border-slate-900 bg-slate-900 text-white"
+                                : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
+                            }`}
+                          >
+                            <span
+                              className={`text-[11px] font-medium capitalize ${
+                                active ? "text-slate-300" : "text-slate-500"
+                              }`}
+                            >
+                              {opt.weekdayShort}
+                            </span>
+                            <span className="mt-0.5 font-mono text-base font-bold tabular-nums">
+                              {opt.dayNumber}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Quick Time Slot Grid */}
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-semibold text-slate-700">
+                        Escolha o horário
+                      </p>
+                      {chosenService && (
+                        <span className="text-xs text-slate-500 tabular-nums">
+                          Duração: {chosenService.durationMin} min
+                        </span>
                       )}
-                    </select>
+                    </div>
+
+                    <div
+                      role="group"
+                      aria-label="Selecionar horário"
+                      className="mt-2 grid grid-cols-4 gap-2 sm:grid-cols-6"
+                    >
+                      {slotStatuses.map((slot) => {
+                        const active = slot.time === activeTime;
+                        return (
+                          <button
+                            key={slot.time}
+                            type="button"
+                            disabled={slot.disabled}
+                            title={slot.reason ?? "Horário disponível"}
+                            onClick={() => {
+                              setSelectedTime(slot.time);
+                              setError(null);
+                            }}
+                            className={`inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl border font-mono text-xs font-semibold tabular-nums transition-colors ${
+                              slot.disabled
+                                ? "cursor-not-allowed border-slate-100 bg-slate-100 text-slate-400 line-through"
+                                : active
+                                  ? "border-[#0369a1] bg-[#0369a1] text-white"
+                                  : "border-slate-200 bg-white text-slate-800 hover:border-sky-400 hover:bg-sky-50"
+                            }`}
+                          >
+                            {slot.time}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
+                  {/* Notes */}
                   <div>
-                    <label className="block text-xs font-medium text-zinc-700">
-                      Data e Hora (Seg a Sáb · 08:00 às 17:00)
-                    </label>
-                    <input
-                      type="datetime-local"
-                      required
-                      min={dateBounds.min || undefined}
-                      max={dateBounds.max || undefined}
-                      value={appointmentDate}
-                      onFocus={refreshDateBounds}
-                      onChange={(e) => {
-                        const nextValue = e.target.value;
-                        setAppointmentDate(nextValue);
-                        if (!nextValue) {
-                          setError(null);
-                        }
-                      }}
-                      className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700">
+                    <label
+                      htmlFor="booking-notes"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
                       Observações (opcional)
                     </label>
                     <input
+                      id="booking-notes"
                       type="text"
                       placeholder="Ex: Cuidado extra nos bancos ou corrente"
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+                      className="mt-1.5 h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0369a1] focus:outline-none focus:ring-2 focus:ring-[#0369a1]/15"
                     />
                   </div>
 
                   <button
                     type="submit"
                     disabled={
-                      savingAppointment || compatibleServices.length === 0
+                      savingAppointment ||
+                      compatibleServices.length === 0 ||
+                      !activeTime
                     }
-                    className="w-full cursor-pointer rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="min-h-[48px] w-full cursor-pointer rounded-xl bg-[#0369a1] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#075985] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {savingAppointment
                       ? "Agendando..."
-                      : "Solicitar agendamento"}
+                      : activeTime
+                        ? `Confirmar horário às ${activeTime}`
+                        : "Selecione um horário acima"}
                   </button>
                 </form>
               )}
             </section>
           </div>
 
-          <section className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm">
-            <h2 className="text-lg font-semibold text-zinc-900">
-              Histórico de Agendamentos
-            </h2>
-            <p className="text-xs text-zinc-500">
-              Acompanhe seus horários marcados e lavagens anteriores.
-            </p>
+          {/* Appointment History */}
+          <section className="space-y-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <h2 className="font-display text-lg font-bold tracking-tight text-slate-900">
+                  Histórico de Agendamentos
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Toque em um agendamento para ver detalhes ou cancelar.
+                </p>
+              </div>
+            </div>
 
-            <div className="mt-4 flex flex-wrap gap-2">
+            {/* Filter tabs */}
+            <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
               {FILTER_TABS.map((tab) => {
                 const active = statusFilter === tab.key;
+                const count =
+                  tab.key === "ALL"
+                    ? appointments.length
+                    : appointments.filter((a) => a.status === tab.key).length;
                 return (
                   <button
                     key={tab.key}
                     type="button"
                     onClick={() => setStatusFilter(tab.key)}
-                    className={
+                    className={`inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
                       active
-                        ? "cursor-pointer rounded-full bg-zinc-900 px-3 py-1 text-xs font-semibold text-white"
-                        : "cursor-pointer rounded-full border border-zinc-300 bg-white px-3 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
-                    }
+                        ? "border-slate-900 bg-slate-900 text-white"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
                   >
-                    {tab.label}
+                    <span>{tab.label}</span>
+                    <span
+                      className={`font-mono tabular-nums ${
+                        active ? "text-slate-300" : "text-slate-400"
+                      }`}
+                    >
+                      {count}
+                    </span>
                   </button>
                 );
               })}
             </div>
 
             {filteredAppointments.length === 0 ? (
-              <p className="mt-4 rounded-lg border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500">
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
                 Nenhum agendamento encontrado para o filtro selecionado.
-              </p>
+              </div>
             ) : (
-              <div className="mt-4 overflow-x-auto">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-zinc-200 text-xs uppercase text-zinc-500">
-                      <th className="py-2 pr-4">Data / Hora</th>
-                      <th className="py-2 pr-4">Veículo</th>
-                      <th className="py-2 pr-4">Serviço</th>
-                      <th className="py-2 pr-4">Valor</th>
-                      <th className="py-2 pr-4">Status</th>
-                      <th className="py-2 text-right">Ações</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-100">
-                    {filteredAppointments.map((apt) => {
-                      const badge = STATUS_LABELS[apt.status] ?? {
-                        label: apt.status,
-                        style: "bg-zinc-100 text-zinc-700",
-                      };
-                      const deadline = formatArrivalDeadline(apt);
-                      const isHighlighted = apt.id === lastUpdatedId;
+              <>
+                {/* Mobile Card Stack */}
+                <div className="grid gap-3 md:hidden">
+                  {filteredAppointments.map((apt) => {
+                    const deadline = formatArrivalDeadline(apt);
+                    const isHighlighted = apt.id === lastUpdatedId;
 
-                      return (
-                        <tr
-                          key={apt.id}
-                          className={
-                            isHighlighted ? "bg-emerald-50/50" : undefined
-                          }
-                        >
-                          <td className="py-3 pr-4">
-                            <div className="font-medium text-zinc-900">
-                              {formatDateTime(apt)}
-                            </div>
-                            {deadline && apt.status === "PENDING" && (
-                              <div className="text-xs text-amber-700">
-                                Chegar até {deadline} ({ARRIVAL_TOLERANCE_MIN}{" "}
-                                min antes)
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-3 pr-4 text-zinc-700">
-                            {apt.vehicle?.brand ? `${apt.vehicle.brand} ` : ""}
-                            {apt.vehicle?.model} ({apt.vehicle?.plate})
-                          </td>
-                          <td className="py-3 pr-4 text-zinc-700">
-                            {apt.service?.name}
-                          </td>
-                          <td className="py-3 pr-4 text-zinc-700">
+                    return (
+                      <button
+                        key={apt.id}
+                        type="button"
+                        onClick={() => {
+                          setConfirmCancelOpen(false);
+                          setSelectedAppointment(apt);
+                        }}
+                        className={`flex w-full cursor-pointer flex-col gap-3 rounded-2xl border p-4 text-left transition-colors active:scale-[0.99] ${
+                          isHighlighted
+                            ? "border-emerald-300 bg-emerald-50/40"
+                            : "border-slate-200 bg-white"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <StatusLabel status={apt.status} />
+                          <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
                             {apt.service
                               ? formatCurrency(apt.service.price)
                               : "-"}
-                          </td>
-                          <td className="py-3 pr-4">
-                            <span
-                              className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-medium ${badge.style}`}
-                            >
-                              {badge.label}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-3">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
+                            <VehicleIcon
+                              type={apt.vehicle?.type}
+                              className="h-5 w-7"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-slate-900">
+                              {apt.service?.name}
+                            </p>
+                            <p className="truncate text-xs text-slate-500">
+                              {apt.vehicle?.brand ? `${apt.vehicle.brand} ` : ""}
+                              {apt.vehicle?.model} ·{" "}
+                              <span className="font-mono">
+                                {apt.vehicle?.plate}
+                              </span>
+                            </p>
+                          </div>
+                          <ChevronRight
+                            className="h-4 w-4 shrink-0 text-slate-400"
+                            aria-hidden="true"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs text-slate-600 tabular-nums">
+                          <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
+                            <Clock
+                              className="h-3.5 w-3.5 text-slate-400"
+                              aria-hidden="true"
+                            />
+                            {formatDateTime(apt)}
+                          </span>
+                          {deadline && apt.status === "PENDING" && (
+                            <span className="font-medium text-amber-700">
+                              Chegar até {deadline}
                             </span>
-                          </td>
-                          <td className="py-3 text-right">
-                            {(apt.status === "PENDING" ||
-                              apt.status === "CONFIRMED") &&
-                              (confirmCancelId === apt.id ? (
-                                <div className="inline-flex items-center justify-end gap-2">
-                                  <button
-                                    type="button"
-                                    disabled={cancellingId === apt.id}
-                                    onClick={() => handleConfirmCancel(apt.id)}
-                                    className="cursor-pointer rounded bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-                                  >
-                                    {cancellingId === apt.id
-                                      ? "Cancelando..."
-                                      : "Confirmar"}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={cancellingId === apt.id}
-                                    onClick={() => setConfirmCancelId(null)}
-                                    className="cursor-pointer rounded border border-zinc-300 px-2 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
-                                  >
-                                    Manter
-                                  </button>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white md:block">
+                  <table className="w-full border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+                        <th className="px-5 py-3">Data / Hora</th>
+                        <th className="px-4 py-3">Veículo</th>
+                        <th className="px-4 py-3">Serviço</th>
+                        <th className="px-4 py-3">Valor</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-5 py-3 text-right">Detalhes</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredAppointments.map((apt) => {
+                        const deadline = formatArrivalDeadline(apt);
+                        const isHighlighted = apt.id === lastUpdatedId;
+
+                        return (
+                          <tr
+                            key={apt.id}
+                            className={`transition-colors hover:bg-slate-50/80 ${
+                              isHighlighted ? "bg-emerald-50/40" : ""
+                            }`}
+                          >
+                            <td className="px-5 py-3.5 tabular-nums">
+                              <div className="font-medium text-slate-900">
+                                {formatDateTime(apt)}
+                              </div>
+                              {deadline && apt.status === "PENDING" && (
+                                <div className="text-xs text-amber-700">
+                                  Chegar até {deadline}
                                 </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmCancelId(apt.id)}
-                                  className="cursor-pointer text-xs font-medium text-red-600 hover:underline"
-                                >
-                                  Cancelar
-                                </button>
-                              ))}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <div className="flex items-center gap-2.5">
+                                <VehicleIcon
+                                  type={apt.vehicle?.type}
+                                  className="h-5 w-7 shrink-0 text-slate-400"
+                                />
+                                <div>
+                                  <div className="font-medium text-slate-900">
+                                    {apt.vehicle?.brand
+                                      ? `${apt.vehicle.brand} `
+                                      : ""}
+                                    {apt.vehicle?.model}
+                                  </div>
+                                  <div className="font-mono text-xs text-slate-500">
+                                    {apt.vehicle?.plate}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5 text-slate-700">
+                              {apt.service?.name}
+                            </td>
+                            <td className="px-4 py-3.5 font-mono font-medium text-slate-900 tabular-nums">
+                              {apt.service
+                                ? formatCurrency(apt.service.price)
+                                : "-"}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <StatusLabel status={apt.status} />
+                            </td>
+                            <td className="px-5 py-3.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmCancelOpen(false);
+                                  setSelectedAppointment(apt);
+                                }}
+                                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-[#0369a1] hover:bg-sky-50"
+                              >
+                                Abrir
+                                <ChevronRight
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </section>
         </div>
       )}
+
+      {/* Register Vehicle ModalSheet */}
+      <ModalSheet
+        open={vehicleModalOpen}
+        onClose={() => setVehicleModalOpen(false)}
+        title="Cadastrar veículo"
+        subtitle="Placa de 7 a 8 caracteres. Cor opcional."
+      >
+        <form onSubmit={handleCreateVehicle} className="space-y-4">
+          <div>
+            <p className="text-xs font-semibold text-slate-700">Porte</p>
+            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {VEHICLE_TYPE_OPTIONS.map((t) => {
+                const active = vehicleType === t.value;
+                return (
+                  <button
+                    key={t.value}
+                    type="button"
+                    onClick={() => setVehicleType(t.value)}
+                    className={`flex min-h-[56px] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2 text-center transition-colors ${
+                      active
+                        ? "border-[#0369a1] bg-sky-50 text-sky-800 ring-1 ring-[#0369a1]"
+                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                    }`}
+                  >
+                    <VehicleIcon type={t.value} className="h-5 w-7" />
+                    <span className="text-[11px] font-medium leading-tight">
+                      {t.shortLabel}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="vehicle-plate"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Placa (7–8 caract.)
+              </label>
+              <input
+                id="vehicle-plate"
+                type="text"
+                required
+                minLength={7}
+                maxLength={8}
+                placeholder="ABC1D23"
+                value={plate}
+                onChange={(e) => setPlate(e.target.value.toUpperCase())}
+                className="mt-1.5 h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm uppercase text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#0369a1] focus:outline-none focus:ring-2 focus:ring-[#0369a1]/15"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="vehicle-color"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Cor (opcional)
+              </label>
+              <input
+                id="vehicle-color"
+                type="text"
+                placeholder={vehicleHints.colorPlaceholder}
+                value={color}
+                onChange={(e) => setColor(e.target.value)}
+                className="mt-1.5 h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0369a1] focus:outline-none focus:ring-2 focus:ring-[#0369a1]/15"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="vehicle-brand"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Marca
+              </label>
+              <input
+                id="vehicle-brand"
+                type="text"
+                required
+                placeholder={vehicleHints.brandPlaceholder}
+                value={brand}
+                onChange={(e) => setBrand(e.target.value)}
+                className="mt-1.5 h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0369a1] focus:outline-none focus:ring-2 focus:ring-[#0369a1]/15"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="vehicle-model"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Modelo
+              </label>
+              <input
+                id="vehicle-model"
+                type="text"
+                required
+                placeholder={vehicleHints.modelPlaceholder}
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                className="mt-1.5 h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0369a1] focus:outline-none focus:ring-2 focus:ring-[#0369a1]/15"
+              />
+            </div>
+          </div>
+
+          {vehicleFormError && (
+            <p
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+            >
+              {vehicleFormError}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={savingVehicle}
+            className="min-h-[48px] w-full cursor-pointer rounded-xl bg-[#0369a1] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#075985] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {savingVehicle ? "Salvando..." : "Salvar veículo"}
+          </button>
+        </form>
+      </ModalSheet>
+
+      {/* Appointment Details ModalSheet */}
+      <ModalSheet
+        open={Boolean(selectedAppointment)}
+        onClose={() => {
+          setConfirmCancelOpen(false);
+          setSelectedAppointment(null);
+        }}
+        title={selectedAppointment?.service?.name ?? "Detalhes do agendamento"}
+        subtitle={
+          selectedAppointment ? formatDateTime(selectedAppointment) : undefined
+        }
+        footer={
+          selectedAppointment &&
+          (selectedAppointment.status === "PENDING" ||
+            selectedAppointment.status === "CONFIRMED") ? (
+            confirmCancelOpen ? (
+              <div className="space-y-2.5">
+                <p className="text-center text-xs font-medium text-red-700">
+                  Deseja realmente cancelar este agendamento?
+                </p>
+                <div className="flex gap-2.5">
+                  <button
+                    type="button"
+                    disabled={cancellingId === selectedAppointment.id}
+                    onClick={() => setConfirmCancelOpen(false)}
+                    className="min-h-[46px] flex-1 cursor-pointer rounded-xl border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Manter
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cancellingId === selectedAppointment.id}
+                    onClick={() => handleConfirmCancel(selectedAppointment.id)}
+                    className="inline-flex min-h-[46px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    {cancellingId === selectedAppointment.id
+                      ? "Cancelando..."
+                      : "Confirmar"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedAppointment(null)}
+                  className="min-h-[46px] flex-1 cursor-pointer rounded-xl border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Fechar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmCancelOpen(true)}
+                  className="min-h-[46px] flex-1 cursor-pointer rounded-xl border border-red-200 bg-red-50 px-4 text-sm font-semibold text-red-700 hover:bg-red-100"
+                >
+                  Cancelar reserva
+                </button>
+              </div>
+            )
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSelectedAppointment(null)}
+              className="min-h-[46px] w-full cursor-pointer rounded-xl border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Fechar
+            </button>
+          )
+        }
+      >
+        {selectedAppointment && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3">
+              <StatusLabel status={selectedAppointment.status} />
+              <span className="font-mono text-base font-semibold text-slate-900 tabular-nums">
+                {selectedAppointment.service
+                  ? formatCurrency(selectedAppointment.service.price)
+                  : "-"}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3.5 border-b border-slate-100 pb-4">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-[#0369a1]">
+                <VehicleIcon
+                  type={selectedAppointment.vehicle?.type}
+                  className="h-6 w-8"
+                />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs text-slate-500">Veículo</p>
+                <p className="text-sm font-semibold text-slate-900">
+                  {selectedAppointment.vehicle?.brand
+                    ? `${selectedAppointment.vehicle.brand} `
+                    : ""}
+                  {selectedAppointment.vehicle?.model}
+                  {selectedAppointment.vehicle?.color
+                    ? ` · ${selectedAppointment.vehicle.color}`
+                    : ""}
+                </p>
+                <p className="font-mono text-xs text-slate-500">
+                  {selectedAppointment.vehicle?.plate} ·{" "}
+                  {formatVehicleType(selectedAppointment.vehicle?.type)}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div>
+                <p className="text-xs text-slate-500">Duração</p>
+                <p className="mt-0.5 font-mono font-medium text-slate-900 tabular-nums">
+                  {selectedAppointment.service?.durationMin ?? 30} min
+                </p>
+              </div>
+              {formatArrivalDeadline(selectedAppointment) &&
+                selectedAppointment.status === "PENDING" && (
+                  <div>
+                    <p className="text-xs text-slate-500">Chegar até</p>
+                    <p className="mt-0.5 font-mono font-semibold text-amber-700 tabular-nums">
+                      {formatArrivalDeadline(selectedAppointment)}
+                    </p>
+                  </div>
+                )}
+            </div>
+
+            {selectedAppointment.notes && (
+              <div className="border-t border-slate-100 pt-3">
+                <p className="text-xs text-slate-500">Observações</p>
+                <p className="mt-1 text-sm text-slate-700">
+                  {selectedAppointment.notes}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+      </ModalSheet>
     </main>
   );
 }
