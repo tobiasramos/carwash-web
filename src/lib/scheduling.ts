@@ -65,7 +65,7 @@ export function checkSlotAvailability(
   if (exclusiveRequest) {
     return {
       available: false,
-      reason: "Veículo pesado exige horário exclusivo.",
+      reason: "Veículo pesado exige os 2 boxes livres (horário exclusivo).",
       concurrentCount: overlapping.length,
       remainingSpots: 0,
       maxCapacity,
@@ -76,7 +76,7 @@ export function checkSlotAvailability(
   if (overlapping.some((item) => item.isExclusive)) {
     return {
       available: false,
-      reason: "Horário reservado exclusivamente para veículo pesado.",
+      reason: "Os 2 boxes estão reservados para veículo pesado neste período.",
       concurrentCount: overlapping.length,
       remainingSpots: 0,
       maxCapacity,
@@ -108,7 +108,7 @@ export function checkSlotAvailability(
   if (peakConcurrent >= MAX_SHARED_CAPACITY) {
     return {
       available: false,
-      reason: `Horário lotado (${MAX_SHARED_CAPACITY}/${MAX_SHARED_CAPACITY} vagas ocupadas).`,
+      reason: `Horário lotado (${MAX_SHARED_CAPACITY}/${MAX_SHARED_CAPACITY} boxes ocupados).`,
       concurrentCount: peakConcurrent,
       remainingSpots: 0,
       maxCapacity,

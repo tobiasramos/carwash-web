@@ -1156,8 +1156,8 @@ export default function DashboardPage() {
                         </p>
                         <p className="mt-0.5 text-[11px] text-slate-500">
                           {isExclusiveBooking
-                            ? "Veículo pesado: horário exclusivo (1 vaga por horário)."
-                            : `Até ${MAX_SHARED_CAPACITY} agendamentos por horário (exceto pesados).`}
+                            ? "Veículo pesado ocupa os 2 boxes durante toda a lavagem."
+                            : `${MAX_SHARED_CAPACITY} boxes simultâneos · sem limite de agendamentos por cliente.`}
                         </p>
                       </div>
                       {chosenService && (
@@ -1181,10 +1181,10 @@ export default function DashboardPage() {
                         const tooltip = slot.disabled
                           ? (slot.reason ?? "Horário indisponível")
                           : isPartial
-                            ? "1 vaga restante neste horário"
+                            ? "1 box livre neste período"
                             : slot.maxCapacity > 1
-                              ? `${slot.remainingSpots} vagas disponíveis`
-                              : "Horário disponível (exclusivo)";
+                              ? `${slot.remainingSpots} boxes livres`
+                              : "2 boxes livres (exclusivo para pesado)";
 
                         return (
                           <button
@@ -1216,7 +1216,7 @@ export default function DashboardPage() {
                                   active ? "text-sky-100" : "text-amber-700"
                                 }`}
                               >
-                                1 vaga
+                                1 box
                               </span>
                             )}
                             {slot.disabled && slot.unavailableKind === "full" && (
@@ -1237,12 +1237,12 @@ export default function DashboardPage() {
                     <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
                       <span className="inline-flex items-center gap-1.5">
                         <span className="h-2.5 w-2.5 rounded-sm border border-slate-300 bg-white" />
-                        Disponível
+                        2 boxes livres
                       </span>
                       {!isExclusiveBooking && (
                         <span className="inline-flex items-center gap-1.5">
                           <span className="h-2.5 w-2.5 rounded-sm border border-amber-300 bg-amber-50" />
-                          1 vaga restante
+                          1 box livre
                         </span>
                       )}
                       <span className="inline-flex items-center gap-1.5">
@@ -1282,7 +1282,22 @@ export default function DashboardPage() {
                     {savingAppointment
                       ? "Agendando..."
                       : activeTime
-                        ? `Confirmar horário às ${activeTime}`
+                        ? (() => {
+                            const start = combineDateAndTime(
+                              selectedDateKey,
+                              activeTime,
+                            );
+                            if (!start) return `Confirmar horário às ${activeTime}`;
+                            const end = new Date(
+                              start.getTime() +
+                                (chosenService?.durationMin ?? 30) * 60_000,
+                            );
+                            const endStr = end.toLocaleTimeString("pt-BR", {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            });
+                            return `Confirmar · ${activeTime} às ${endStr}`;
+                          })()
                         : "Selecione um horário acima"}
                   </button>
                 </form>
