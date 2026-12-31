@@ -1,9 +1,9 @@
 "use client";
 
-import { FormEvent, Suspense, useState } from "react";
+import { FormEvent, Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { CheckCircle2, Eye, EyeOff, Lock, Mail } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, Lock, Mail, X } from "lucide-react";
 import { apiFetch } from "@/src/lib/api";
 
 interface LoginResponse {
@@ -29,6 +29,22 @@ function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [dismissedNotice, setDismissedNotice] = useState(false);
+
+  useEffect(() => {
+    if (!registered && !reset) return;
+    const resetFrame = window.requestAnimationFrame(() =>
+      setDismissedNotice(false),
+    );
+    const timer = window.setTimeout(() => {
+      setDismissedNotice(true);
+      router.replace("/login");
+    }, 5000);
+    return () => {
+      window.cancelAnimationFrame(resetFrame);
+      window.clearTimeout(timer);
+    };
+  }, [registered, reset, router]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -75,17 +91,43 @@ function LoginForm() {
         Acesse seu painel para agendar lavagens ou gerenciar a operação.
       </p>
 
-      {registered && (
-        <div className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-          <span>Conta criada com sucesso! Faça login para continuar.</span>
+      {!dismissedNotice && registered && (
+        <div className="mt-4 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+            <span>Conta criada com sucesso! Faça login para continuar.</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setDismissedNotice(true);
+              router.replace("/login");
+            }}
+            aria-label="Fechar mensagem"
+            className="shrink-0 cursor-pointer rounded-lg p-0.5 text-emerald-600 hover:bg-emerald-100 hover:text-emerald-800"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
       )}
 
-      {reset && (
-        <div className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-          <span>Senha redefinida! Entre com sua nova senha.</span>
+      {!dismissedNotice && reset && (
+        <div className="mt-4 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+            <span>Senha redefinida! Entre com sua nova senha.</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setDismissedNotice(true);
+              router.replace("/login");
+            }}
+            aria-label="Fechar mensagem"
+            className="shrink-0 cursor-pointer rounded-lg p-0.5 text-emerald-600 hover:bg-emerald-100 hover:text-emerald-800"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
       )}
 

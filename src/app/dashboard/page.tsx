@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  X,
 } from "lucide-react";
 import { apiFetch, getToken } from "@/src/lib/api";
 import {
@@ -335,11 +336,40 @@ export default function DashboardPage() {
       void loadAll();
     });
 
+    const handleAuthChange = () => {
+      setFeedback(null);
+      setError(null);
+      setLastUpdatedId(null);
+      setSelectedAppointment(null);
+      setConfirmCancelOpen(false);
+      setVehicleModalOpen(false);
+      if (!getToken()) {
+        setVehicles([]);
+        setAppointments([]);
+        setSelectedVehicleId("");
+        return;
+      }
+      void loadAll();
+    };
+
+    window.addEventListener("carwash-auth-change", handleAuthChange);
+    window.addEventListener("storage", handleAuthChange);
+
     return () => {
       window.cancelAnimationFrame(frame);
       window.cancelAnimationFrame(loadFrame);
+      window.removeEventListener("carwash-auth-change", handleAuthChange);
+      window.removeEventListener("storage", handleAuthChange);
     };
   }, [loadAll, router]);
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => {
+      setFeedback(null);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
 
   const compatibleServices = useMemo(() => {
     const chosenVehicle = vehicles.find((v) => v.id === selectedVehicleId);
@@ -605,20 +635,40 @@ export default function DashboardPage() {
       {error && (
         <div
           role="alert"
-          className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
+          className="mb-5 flex items-start justify-between gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{error}</span>
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            aria-label="Fechar aviso"
+            className="shrink-0 cursor-pointer rounded-lg p-0.5 text-red-500 transition-colors hover:bg-red-100 hover:text-red-700"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
       )}
 
       {feedback && (
-        <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
-          <CheckCircle2
-            className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
-            aria-hidden="true"
-          />
-          <span>{feedback}</span>
+        <div className="mb-5 flex items-start justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2
+              className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
+              aria-hidden="true"
+            />
+            <span>{feedback}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            aria-label="Fechar mensagem"
+            className="shrink-0 cursor-pointer rounded-lg p-0.5 text-emerald-600 transition-colors hover:bg-emerald-100 hover:text-emerald-800"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
       )}
 

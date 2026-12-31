@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -11,6 +11,7 @@ import {
   KeyRound,
   Lock,
   Mail,
+  X,
 } from "lucide-react";
 import { apiFetch } from "@/src/lib/api";
 
@@ -38,6 +39,14 @@ export default function ForgotPasswordPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => {
+      setFeedback(null);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
 
   async function handleRequestReset(e: FormEvent) {
     e.preventDefault();
@@ -137,12 +146,22 @@ export default function ForgotPasswordPage() {
         </p>
 
         {feedback && (
-          <div className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
-            <CheckCircle2
-              className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
-              aria-hidden="true"
-            />
-            <span>{feedback}</span>
+          <div className="mt-4 flex items-start justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
+            <div className="flex items-start gap-2">
+              <CheckCircle2
+                className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600"
+                aria-hidden="true"
+              />
+              <span>{feedback}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              aria-label="Fechar mensagem"
+              className="shrink-0 cursor-pointer rounded-lg p-0.5 text-emerald-600 hover:bg-emerald-100 hover:text-emerald-800"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
         )}
 
