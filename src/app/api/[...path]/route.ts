@@ -1,4 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  checkSlotAvailability,
+  isExclusiveVehicleType,
+  type OccupiedSlot,
+} from "@/src/lib/scheduling";
 
 type Role = "ADMIN" | "CLIENT";
 type AppointmentStatus =
@@ -223,6 +228,25 @@ function hydrateAppointment(apt: MockAppointment, store: MockStore) {
   };
 }
 
+function getOccupiedSlots(store: MockStore): OccupiedSlot[] {
+  return store.appointments
+    .filter((apt) => apt.status !== "CANCELLED")
+    .map((apt) => {
+      const vehicle = store.vehicles.find((v) => v.id === apt.vehicleId);
+      const service = store.services.find((s) => s.id === apt.serviceId);
+      const vehicleType = vehicle?.type ?? service?.vehicleType ?? "CAR_SEDAN";
+      const isExclusive =
+        isExclusiveVehicleType(vehicle?.type) ||
+        isExclusiveVehicleType(service?.vehicleType);
+      return {
+        scheduledAt: apt.scheduledAt,
+        endTime: apt.endTime,
+        vehicleType,
+        isExclusive,
+      };
+    });
+}
+
 const VALID_STATUSES: AppointmentStatus[] = [
   "PENDING",
   "CONFIRMED",
@@ -257,6 +281,23 @@ export async function GET(
   if (route === "/vehicles") {
     const list = store.vehicles.filter((v) => v.userId === user.id);
     return NextResponse.json(list);
+  }
+
+  if (route === "/appointments/availability") {
+    const fromParam = request.nextUrl.searchParams.get("from");
+    const toParam = request.nextUrl.searchParams.get("to");
+    const fromMs = fromParam ? new Date(fromParam).getTime() : NaN;
+    const toMs = toParam ? new Date(toParam).getTime() : NaN;
+
+    const slots = getOccupiedSlots(store).filter((slot) => {
+      const slotStart = new Date(slot.scheduledAt).getTime();
+      const slotEnd = new Date(slot.endTime).getTime();
+      if (!Number.isNaN(fromMs) && slotEnd <= fromMs) return false;
+      if (!Number.isNaN(toMs) && slotStart >= toMs) return false;
+      return true;
+    });
+
+    return NextResponse.json(slots);
   }
 
   if (route === "/appointments") {
@@ -538,16 +579,22 @@ export async function POST(
     }
 
     const endMs = startMs + service.durationMin * 60_000;
-    const hasConflict = store.appointments.some((apt) => {
-      if (apt.status === "CANCELLED") return false;
-      const aptStart = new Date(apt.scheduledAt).getTime();
-      const aptEnd = new Date(apt.endTime).getTime();
-      return startMs < aptEnd && endMs > aptStart;
-    });
+    const effectiveVehicleType =
+      isExclusiveVehicleType(vehicle.type) ||
+      isExclusiveVehicleType(service.vehicleType)
+        ? "HEAVY"
+        : vehicle.type;
 
-    if (hasConflict) {
+    const availability = checkSlotAvailability(
+      startMs,
+      endMs,
+      effectiveVehicleType,
+      getOccupiedSlots(store),
+    );
+
+    if (!availability.available) {
       return NextResponse.json(
-        { message: "Esse horário já tem agendamento." },
+        { message: availability.reason ?? "Esse horário não está disponível." },
         { status: 409 },
       );
     }

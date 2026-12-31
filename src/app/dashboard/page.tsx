@@ -27,6 +27,12 @@ import {
 } from "@/src/components/StatusBadge/StatusBadge";
 import { ModalSheet } from "@/src/components/ModalSheet/ModalSheet";
 import { getServiceIcon } from "@/src/lib/serviceIcons";
+import {
+  MAX_SHARED_CAPACITY,
+  checkSlotAvailability,
+  isExclusiveVehicleType,
+  type OccupiedSlot,
+} from "@/src/lib/scheduling";
 
 interface Vehicle {
   id: string;
@@ -182,27 +188,97 @@ function getVehicleFieldHints(type: string) {
   };
 }
 
-function validateAppointmentDate(
-  parsed: Date | null,
+interface SlotEvaluation {
+  disabled: boolean;
+  reason: string | null;
+  remainingSpots: number;
+  maxCapacity: number;
+  blockedByExclusive: boolean;
+}
+
+function mapAppointmentsToOccupiedSlots(
   appointments: Appointment[],
+): OccupiedSlot[] {
+  return appointments
+    .filter((apt) => apt.status !== "CANCELLED")
+    .map((apt) => {
+      const rawDate = getAppointmentDateRaw(apt);
+      if (!rawDate) return null;
+      const startMs = new Date(rawDate).getTime();
+      if (Number.isNaN(startMs)) return null;
+      const endIso =
+        apt.endTime ??
+        new Date(
+          startMs + (apt.service?.durationMin ?? 30) * 60_000,
+        ).toISOString();
+      const isExclusive =
+        isExclusiveVehicleType(apt.vehicle?.type) ||
+        isExclusiveVehicleType(apt.service?.vehicleType);
+      return {
+        scheduledAt: rawDate,
+        endTime: endIso,
+        vehicleType: apt.vehicle?.type ?? apt.service?.vehicleType ?? "CAR_SEDAN",
+        isExclusive,
+      };
+    })
+    .filter((item): item is OccupiedSlot => item !== null);
+}
+
+function evaluateAppointmentSlot(
+  parsed: Date | null,
+  occupiedSlots: OccupiedSlot[],
   selectedService?: ServiceItem,
-): string | null {
+  vehicleType?: string,
+): SlotEvaluation {
+  const effectiveVehicleType =
+    isExclusiveVehicleType(vehicleType) ||
+    isExclusiveVehicleType(selectedService?.vehicleType)
+      ? "HEAVY"
+      : vehicleType ?? selectedService?.vehicleType ?? "CAR_SEDAN";
+  const maxCapacity = isExclusiveVehicleType(effectiveVehicleType)
+    ? 1
+    : MAX_SHARED_CAPACITY;
+
   if (!parsed || Number.isNaN(parsed.getTime())) {
-    return "Selecione uma data e um horário disponíveis.";
+    return {
+      disabled: true,
+      reason: "Selecione uma data e um horário disponíveis.",
+      remainingSpots: 0,
+      maxCapacity,
+      blockedByExclusive: false,
+    };
   }
 
   const now = new Date();
   if (parsed.getTime() < now.getTime()) {
-    return "Este horário já passou.";
+    return {
+      disabled: true,
+      reason: "Este horário já passou.",
+      remainingSpots: 0,
+      maxCapacity,
+      blockedByExclusive: false,
+    };
   }
 
   const maxAllowed = new Date(now.getTime() + ONE_WEEK_MS);
   if (parsed.getTime() > maxAllowed.getTime()) {
-    return `Agendamentos permitidos com até ${MAX_DAYS_AHEAD} dias de antecedência.`;
+    return {
+      disabled: true,
+      reason: `Agendamentos permitidos com até ${MAX_DAYS_AHEAD} dias de antecedência.`,
+      remainingSpots: 0,
+      maxCapacity,
+      blockedByExclusive: false,
+    };
   }
 
   if (parsed.getDay() === 0) {
-    return "Atendimento de segunda a sábado.";
+    return {
+      disabled: true,
+      reason: "Atendimento de segunda a sábado.",
+      remainingSpots: 0,
+      maxCapacity,
+      blockedByExclusive: false,
+    };
   }
 
   const totalMinutes = parsed.getHours() * 60 + parsed.getMinutes();
@@ -210,36 +286,42 @@ function validateAppointmentDate(
   const closeMinutes = CLOSE_HOUR * 60;
 
   if (totalMinutes < openMinutes || totalMinutes > closeMinutes) {
-    return `Horário entre ${String(OPEN_HOUR).padStart(2, "0")}:00 e ${String(CLOSE_HOUR).padStart(2, "0")}:00.`;
+    return {
+      disabled: true,
+      reason: `Horário entre ${String(OPEN_HOUR).padStart(2, "0")}:00 e ${String(CLOSE_HOUR).padStart(2, "0")}:00.`,
+      remainingSpots: 0,
+      maxCapacity,
+      blockedByExclusive: false,
+    };
   }
 
   const durationMin = selectedService?.durationMin ?? 30;
   if (totalMinutes + durationMin > closeMinutes) {
-    return `Excede o fechamento às ${String(CLOSE_HOUR).padStart(2, "0")}:00.`;
+    return {
+      disabled: true,
+      reason: `Excede o fechamento às ${String(CLOSE_HOUR).padStart(2, "0")}:00.`,
+      remainingSpots: 0,
+      maxCapacity,
+      blockedByExclusive: false,
+    };
   }
 
   const startMs = parsed.getTime();
   const endMs = startMs + durationMin * 60_000;
+  const availability = checkSlotAvailability(
+    startMs,
+    endMs,
+    effectiveVehicleType,
+    occupiedSlots,
+  );
 
-  const hasConflict = appointments.some((apt) => {
-    if (apt.status === "CANCELLED") return false;
-    const rawDate = getAppointmentDateRaw(apt);
-    if (!rawDate) return false;
-    const aptStart = new Date(rawDate).getTime();
-    if (Number.isNaN(aptStart)) return false;
-
-    const aptEnd = apt.endTime
-      ? new Date(apt.endTime).getTime()
-      : aptStart + (apt.service?.durationMin ?? 30) * 60_000;
-
-    return startMs < aptEnd && endMs > aptStart;
-  });
-
-  if (hasConflict) {
-    return "Horário ocupado.";
-  }
-
-  return null;
+  return {
+    disabled: !availability.available,
+    reason: availability.reason,
+    remainingSpots: availability.remainingSpots,
+    maxCapacity: availability.maxCapacity,
+    blockedByExclusive: availability.blockedByExclusive,
+  };
 }
 
 export default function DashboardPage() {
@@ -248,6 +330,7 @@ export default function DashboardPage() {
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [services, setServices] = useState<ServiceItem[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [occupiedSlots, setOccupiedSlots] = useState<OccupiedSlot[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -288,19 +371,28 @@ export default function DashboardPage() {
     [vehicleType],
   );
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadAll = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
-      const [vehiclesData, servicesData, appointmentsData] = await Promise.all([
-        apiFetch<Vehicle[]>("/vehicles"),
-        apiFetch<ServiceItem[]>("/services"),
-        apiFetch<Appointment[]>("/appointments"),
-      ]);
+      const [vehiclesData, servicesData, appointmentsData, availabilityData] =
+        await Promise.all([
+          apiFetch<Vehicle[]>("/vehicles"),
+          apiFetch<ServiceItem[]>("/services"),
+          apiFetch<Appointment[]>("/appointments"),
+          apiFetch<OccupiedSlot[]>("/appointments/availability").catch(
+            () => null,
+          ),
+        ]);
 
       setVehicles(vehiclesData);
       setServices(servicesData);
       setAppointments(appointmentsData);
+      setOccupiedSlots(
+        availabilityData ?? mapAppointmentsToOccupiedSlots(appointmentsData),
+      );
 
       if (vehiclesData.length > 0) {
         setSelectedVehicleId((prev) =>
@@ -308,13 +400,17 @@ export default function DashboardPage() {
         );
       }
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Erro ao carregar dados do painel.",
-      );
+      if (!silent) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Erro ao carregar dados do painel.",
+        );
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -343,23 +439,37 @@ export default function DashboardPage() {
       setSelectedAppointment(null);
       setConfirmCancelOpen(false);
       setVehicleModalOpen(false);
+      setSelectedTime("");
       if (!getToken()) {
         setVehicles([]);
         setAppointments([]);
+        setOccupiedSlots([]);
         setSelectedVehicleId("");
         return;
       }
       void loadAll();
     };
 
+    const handleRefreshAvailability = () => {
+      if (document.visibilityState === "hidden" || !getToken()) return;
+      void loadAll(true);
+    };
+
     window.addEventListener("carwash-auth-change", handleAuthChange);
     window.addEventListener("storage", handleAuthChange);
+    window.addEventListener("focus", handleRefreshAvailability);
+    document.addEventListener("visibilitychange", handleRefreshAvailability);
 
     return () => {
       window.cancelAnimationFrame(frame);
       window.cancelAnimationFrame(loadFrame);
       window.removeEventListener("carwash-auth-change", handleAuthChange);
       window.removeEventListener("storage", handleAuthChange);
+      window.removeEventListener("focus", handleRefreshAvailability);
+      document.removeEventListener(
+        "visibilitychange",
+        handleRefreshAvailability,
+      );
     };
   }, [loadAll, router]);
 
@@ -386,23 +496,39 @@ export default function DashboardPage() {
       : compatibleServices[0].id;
   }, [compatibleServices, selectedServiceId]);
 
+  const chosenVehicle = useMemo(
+    () => vehicles.find((v) => v.id === selectedVehicleId),
+    [vehicles, selectedVehicleId],
+  );
+
   const chosenService = useMemo(
     () => compatibleServices.find((s) => s.id === resolvedServiceId),
     [compatibleServices, resolvedServiceId],
+  );
+
+  const isExclusiveBooking = useMemo(
+    () =>
+      isExclusiveVehicleType(chosenVehicle?.type) ||
+      isExclusiveVehicleType(chosenService?.vehicleType),
+    [chosenVehicle, chosenService],
   );
 
   const slotStatuses = useMemo(() => {
     if (!selectedDateKey) return [];
     return TIME_SLOTS.map((time) => {
       const parsed = combineDateAndTime(selectedDateKey, time);
-      const reason = validateAppointmentDate(parsed, appointments, chosenService);
+      const evaluation = evaluateAppointmentSlot(
+        parsed,
+        occupiedSlots,
+        chosenService,
+        chosenVehicle?.type,
+      );
       return {
         time,
-        disabled: Boolean(reason),
-        reason,
+        ...evaluation,
       };
     });
-  }, [selectedDateKey, appointments, chosenService]);
+  }, [selectedDateKey, occupiedSlots, chosenService, chosenVehicle]);
 
   const activeTime = useMemo(() => {
     const found = slotStatuses.find((s) => s.time === selectedTime);
@@ -487,13 +613,14 @@ export default function DashboardPage() {
     }
 
     const scheduledDate = combineDateAndTime(selectedDateKey, activeTime);
-    const slotError = validateAppointmentDate(
+    const slotEval = evaluateAppointmentSlot(
       scheduledDate,
-      appointments,
+      occupiedSlots,
       chosenService,
+      chosenVehicle?.type,
     );
-    if (slotError || !scheduledDate) {
-      setError(slotError || "Selecione um dia e um horário disponíveis.");
+    if (slotEval.disabled || !scheduledDate) {
+      setError(slotEval.reason || "Selecione um dia e um horário disponíveis.");
       return;
     }
 
@@ -526,10 +653,10 @@ export default function DashboardPage() {
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Erro ao criar agendamento.";
-      if (/conflit|ocupad|indispon|já existe|agendad/i.test(message)) {
-        setError(
-          "Esse horário já tem agendamento. Escolha outra data ou horário disponível.",
-        );
+      if (/conflit|ocupad|indispon|lotad|exclusiv|já existe|agendad/i.test(message)) {
+        setError(message);
+        setSelectedTime("");
+        await loadAll(true);
       } else {
         setError(message);
       }
@@ -943,10 +1070,17 @@ export default function DashboardPage() {
 
                   {/* Quick Time Slot Grid */}
                   <div>
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-semibold text-slate-700">
-                        Escolha o horário
-                      </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-slate-700">
+                          Escolha o horário
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          {isExclusiveBooking
+                            ? "Veículo pesado: horário exclusivo (1 vaga por horário)."
+                            : `Até ${MAX_SHARED_CAPACITY} agendamentos por horário (exceto pesados).`}
+                        </p>
+                      </div>
                       {chosenService && (
                         <span className="text-xs text-slate-500 tabular-nums">
                           Duração: {chosenService.durationMin} min
@@ -957,32 +1091,73 @@ export default function DashboardPage() {
                     <div
                       role="group"
                       aria-label="Selecionar horário"
-                      className="mt-2 grid grid-cols-4 gap-2 sm:grid-cols-6"
+                      className="mt-2.5 grid grid-cols-4 gap-2 sm:grid-cols-6"
                     >
                       {slotStatuses.map((slot) => {
                         const active = slot.time === activeTime;
+                        const isPartial =
+                          !slot.disabled &&
+                          slot.maxCapacity > 1 &&
+                          slot.remainingSpots === 1;
+                        const tooltip = slot.disabled
+                          ? (slot.reason ?? "Horário indisponível")
+                          : isPartial
+                            ? "1 vaga restante neste horário"
+                            : slot.maxCapacity > 1
+                              ? `${slot.remainingSpots} vagas disponíveis`
+                              : "Horário disponível (exclusivo)";
+
                         return (
                           <button
                             key={slot.time}
                             type="button"
                             disabled={slot.disabled}
-                            title={slot.reason ?? "Horário disponível"}
+                            title={tooltip}
                             onClick={() => {
+                              if (slot.disabled) return;
                               setSelectedTime(slot.time);
                               setError(null);
                             }}
-                            className={`inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl border font-mono text-xs font-semibold tabular-nums transition-colors ${
+                            className={`inline-flex min-h-[48px] flex-col items-center justify-center rounded-xl border px-1 py-1 font-mono text-xs font-semibold tabular-nums transition-colors ${
                               slot.disabled
                                 ? "cursor-not-allowed border-slate-100 bg-slate-100 text-slate-400 line-through"
                                 : active
-                                  ? "border-[#0369a1] bg-[#0369a1] text-white"
-                                  : "border-slate-200 bg-white text-slate-800 hover:border-sky-400 hover:bg-sky-50"
+                                  ? "cursor-pointer border-[#0369a1] bg-[#0369a1] text-white"
+                                  : isPartial
+                                    ? "cursor-pointer border-amber-300 bg-amber-50/70 text-amber-900 hover:border-amber-400 hover:bg-amber-50"
+                                    : "cursor-pointer border-slate-200 bg-white text-slate-800 hover:border-sky-400 hover:bg-sky-50"
                             }`}
                           >
-                            {slot.time}
+                            <span>{slot.time}</span>
+                            {isPartial && (
+                              <span
+                                className={`font-sans text-[10px] font-medium leading-tight ${
+                                  active ? "text-sky-100" : "text-amber-700"
+                                }`}
+                              >
+                                1 vaga
+                              </span>
+                            )}
                           </button>
                         );
                       })}
+                    </div>
+
+                    <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 rounded-sm border border-slate-300 bg-white" />
+                        Disponível
+                      </span>
+                      {!isExclusiveBooking && (
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2.5 w-2.5 rounded-sm border border-amber-300 bg-amber-50" />
+                          1 vaga restante
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 rounded-sm border border-slate-200 bg-slate-100" />
+                        Indisponível
+                      </span>
                     </div>
                   </div>
 
