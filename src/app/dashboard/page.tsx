@@ -18,6 +18,7 @@ import { apiFetch, getToken } from "@/src/lib/api";
 import {
   VEHICLE_TYPE_OPTIONS,
   formatVehicleType,
+  formatVehicleTypeShort,
 } from "@/src/lib/vehicleTypes";
 import { VehicleIcon } from "@/src/components/VehicleIcon/VehicleIcon";
 import {
@@ -29,6 +30,7 @@ import { ModalSheet } from "@/src/components/ModalSheet/ModalSheet";
 import { getServiceIcon } from "@/src/lib/serviceIcons";
 import {
   MAX_SHARED_CAPACITY,
+  buildDayBoxTimeline,
   checkSlotAvailability,
   isExclusiveVehicleType,
   type OccupiedSlot,
@@ -194,7 +196,7 @@ interface SlotEvaluation {
   remainingSpots: number;
   maxCapacity: number;
   blockedByExclusive: boolean;
-  unavailableKind: "past" | "window" | "full" | "exclusive" | null;
+  unavailableKind: "past" | "closing" | "window" | "full" | "exclusive" | null;
 }
 
 function mapAppointmentsToOccupiedSlots(
@@ -309,7 +311,7 @@ function evaluateAppointmentSlot(
       remainingSpots: 0,
       maxCapacity,
       blockedByExclusive: false,
-      unavailableKind: "window",
+      unavailableKind: "closing",
     };
   }
 
@@ -587,6 +589,11 @@ export default function DashboardPage() {
       isExclusiveVehicleType(chosenVehicle?.type) ||
       isExclusiveVehicleType(chosenService?.vehicleType),
     [chosenVehicle, chosenService],
+  );
+
+  const dayOccupancySegments = useMemo(
+    () => buildDayBoxTimeline(selectedDateKey, occupiedSlots),
+    [selectedDateKey, occupiedSlots],
   );
 
   const slotStatuses = useMemo(() => {
@@ -1147,6 +1154,48 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
+                  {/* Shared Box Occupancy Timeline (identical for all clients) */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold text-slate-700">
+                        Ocupação real dos 2 boxes neste dia
+                      </p>
+                      <span className="text-[11px] text-slate-500">
+                        Igual para todos os clientes
+                      </span>
+                    </div>
+
+                    {dayOccupancySegments.length === 0 ? (
+                      <p className="mt-1.5 text-xs text-slate-600">
+                        Todos os horários estão com os 2 boxes livres.
+                      </p>
+                    ) : (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {dayOccupancySegments.map((seg) => (
+                          <span
+                            key={`${seg.startMs}-${seg.endMs}`}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums ${
+                              seg.usedBoxes >= MAX_SHARED_CAPACITY
+                                ? "border-red-200 bg-red-50 text-red-700"
+                                : "border-amber-200 bg-amber-50 text-amber-800"
+                            }`}
+                          >
+                            <span>
+                              {seg.startLabel}–{seg.endLabel}
+                            </span>
+                            <span className="font-sans font-medium">
+                              {seg.isExclusive
+                                ? "2/2 pesado"
+                                : seg.usedBoxes >= MAX_SHARED_CAPACITY
+                                  ? "2/2 lotado"
+                                  : "1/2 ocupado"}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   {/* Quick Time Slot Grid */}
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1157,12 +1206,15 @@ export default function DashboardPage() {
                         <p className="mt-0.5 text-[11px] text-slate-500">
                           {isExclusiveBooking
                             ? "Veículo pesado ocupa os 2 boxes durante toda a lavagem."
-                            : `${MAX_SHARED_CAPACITY} boxes simultâneos · sem limite de agendamentos por cliente.`}
+                            : "Calculado para a duração do seu serviço nos 2 boxes."}
                         </p>
                       </div>
                       {chosenService && (
-                        <span className="text-xs text-slate-500 tabular-nums">
-                          Duração: {chosenService.durationMin} min
+                        <span className="text-xs font-medium text-slate-600 tabular-nums">
+                          {chosenVehicle
+                            ? `${formatVehicleTypeShort(chosenVehicle.type)} · `
+                            : ""}
+                          {chosenService.durationMin} min
                         </span>
                       )}
                     </div>
@@ -1178,13 +1230,44 @@ export default function DashboardPage() {
                           !slot.disabled &&
                           slot.maxCapacity > 1 &&
                           slot.remainingSpots === 1;
+                        const slotStart = combineDateAndTime(
+                          selectedDateKey,
+                          slot.time,
+                        );
+                        const slotEndStr =
+                          slotStart && chosenService
+                            ? new Date(
+                                slotStart.getTime() +
+                                  chosenService.durationMin * 60_000,
+                              ).toLocaleTimeString("pt-BR", {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })
+                            : null;
+                        const rangeLabel = slotEndStr
+                          ? ` (${slot.time}–${slotEndStr})`
+                          : "";
                         const tooltip = slot.disabled
                           ? (slot.reason ?? "Horário indisponível")
                           : isPartial
-                            ? "1 box livre neste período"
+                            ? `1 box livre no período${rangeLabel}`
                             : slot.maxCapacity > 1
-                              ? `${slot.remainingSpots} boxes livres`
-                              : "2 boxes livres (exclusivo para pesado)";
+                              ? `2 boxes livres no período${rangeLabel}`
+                              : `2 boxes livres para pesado${rangeLabel}`;
+
+                        const subLabel = slot.disabled
+                          ? slot.unavailableKind === "full"
+                            ? "Lotado"
+                            : slot.unavailableKind === "exclusive"
+                              ? "Exclusivo"
+                              : slot.unavailableKind === "closing"
+                                ? `Fecha ${CLOSE_HOUR}h`
+                                : slot.unavailableKind === "past"
+                                  ? "Passou"
+                                  : null
+                          : isPartial
+                            ? "1 livre"
+                            : "2 livres";
 
                         return (
                           <button
@@ -1197,7 +1280,7 @@ export default function DashboardPage() {
                               setSelectedTime(slot.time);
                               setError(null);
                             }}
-                            className={`inline-flex min-h-[50px] flex-col items-center justify-center rounded-xl border px-1 py-1 font-mono text-xs font-semibold tabular-nums transition-colors ${
+                            className={`inline-flex min-h-[52px] flex-col items-center justify-center rounded-xl border px-0.5 py-1 font-mono text-xs font-semibold tabular-nums transition-colors ${
                               slot.disabled
                                 ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
                                 : active
@@ -1210,23 +1293,19 @@ export default function DashboardPage() {
                             <span className={slot.disabled ? "line-through" : ""}>
                               {slot.time}
                             </span>
-                            {isPartial && (
+                            {subLabel && (
                               <span
                                 className={`font-sans text-[10px] font-medium leading-tight ${
-                                  active ? "text-sky-100" : "text-amber-700"
+                                  slot.disabled
+                                    ? "text-slate-500"
+                                    : active
+                                      ? "text-sky-100"
+                                      : isPartial
+                                        ? "text-amber-700"
+                                        : "text-emerald-700"
                                 }`}
                               >
-                                1 box
-                              </span>
-                            )}
-                            {slot.disabled && slot.unavailableKind === "full" && (
-                              <span className="font-sans text-[10px] font-medium leading-tight text-slate-500">
-                                Lotado
-                              </span>
-                            )}
-                            {slot.disabled && slot.unavailableKind === "exclusive" && (
-                              <span className="font-sans text-[10px] font-medium leading-tight text-slate-500">
-                                Exclusivo
+                                {subLabel}
                               </span>
                             )}
                           </button>
@@ -1237,12 +1316,12 @@ export default function DashboardPage() {
                     <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
                       <span className="inline-flex items-center gap-1.5">
                         <span className="h-2.5 w-2.5 rounded-sm border border-slate-300 bg-white" />
-                        2 boxes livres
+                        2 livres
                       </span>
                       {!isExclusiveBooking && (
                         <span className="inline-flex items-center gap-1.5">
                           <span className="h-2.5 w-2.5 rounded-sm border border-amber-300 bg-amber-50" />
-                          1 box livre
+                          1 livre
                         </span>
                       )}
                       <span className="inline-flex items-center gap-1.5">
