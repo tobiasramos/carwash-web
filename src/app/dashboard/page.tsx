@@ -30,7 +30,6 @@ import { ModalSheet } from "@/src/components/ModalSheet/ModalSheet";
 import { getServiceIcon } from "@/src/lib/serviceIcons";
 import {
   MAX_SHARED_CAPACITY,
-  buildDayBoxTimeline,
   checkSlotAvailability,
   isExclusiveVehicleType,
   type OccupiedSlot,
@@ -591,11 +590,6 @@ export default function DashboardPage() {
     [chosenVehicle, chosenService],
   );
 
-  const dayOccupancySegments = useMemo(
-    () => buildDayBoxTimeline(selectedDateKey, occupiedSlots),
-    [selectedDateKey, occupiedSlots],
-  );
-
   const slotStatuses = useMemo(() => {
     if (!selectedDateKey) return [];
     return TIME_SLOTS.map((time) => {
@@ -1152,48 +1146,6 @@ export default function DashboardPage() {
                         );
                       })}
                     </div>
-                  </div>
-
-                  {/* Shared Box Occupancy Timeline (identical for all clients) */}
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-[11px] font-semibold text-slate-700">
-                        Ocupação real dos 2 boxes neste dia
-                      </p>
-                      <span className="text-[11px] text-slate-500">
-                        Igual para todos os clientes
-                      </span>
-                    </div>
-
-                    {dayOccupancySegments.length === 0 ? (
-                      <p className="mt-1.5 text-xs text-slate-600">
-                        Todos os horários estão com os 2 boxes livres.
-                      </p>
-                    ) : (
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {dayOccupancySegments.map((seg) => (
-                          <span
-                            key={`${seg.startMs}-${seg.endMs}`}
-                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums ${
-                              seg.usedBoxes >= MAX_SHARED_CAPACITY
-                                ? "border-red-200 bg-red-50 text-red-700"
-                                : "border-amber-200 bg-amber-50 text-amber-800"
-                            }`}
-                          >
-                            <span>
-                              {seg.startLabel}–{seg.endLabel}
-                            </span>
-                            <span className="font-sans font-medium">
-                              {seg.isExclusive
-                                ? "2/2 pesado"
-                                : seg.usedBoxes >= MAX_SHARED_CAPACITY
-                                  ? "2/2 lotado"
-                                  : "1/2 ocupado"}
-                            </span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
                   </div>
 
                   {/* Quick Time Slot Grid */}
