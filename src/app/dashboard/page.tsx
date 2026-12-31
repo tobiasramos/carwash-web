@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -194,6 +194,7 @@ interface SlotEvaluation {
   remainingSpots: number;
   maxCapacity: number;
   blockedByExclusive: boolean;
+  unavailableKind: "past" | "window" | "full" | "exclusive" | null;
 }
 
 function mapAppointmentsToOccupiedSlots(
@@ -246,6 +247,7 @@ function evaluateAppointmentSlot(
       remainingSpots: 0,
       maxCapacity,
       blockedByExclusive: false,
+      unavailableKind: "window",
     };
   }
 
@@ -257,6 +259,7 @@ function evaluateAppointmentSlot(
       remainingSpots: 0,
       maxCapacity,
       blockedByExclusive: false,
+      unavailableKind: "past",
     };
   }
 
@@ -268,6 +271,7 @@ function evaluateAppointmentSlot(
       remainingSpots: 0,
       maxCapacity,
       blockedByExclusive: false,
+      unavailableKind: "window",
     };
   }
 
@@ -278,6 +282,7 @@ function evaluateAppointmentSlot(
       remainingSpots: 0,
       maxCapacity,
       blockedByExclusive: false,
+      unavailableKind: "window",
     };
   }
 
@@ -292,6 +297,7 @@ function evaluateAppointmentSlot(
       remainingSpots: 0,
       maxCapacity,
       blockedByExclusive: false,
+      unavailableKind: "window",
     };
   }
 
@@ -303,6 +309,7 @@ function evaluateAppointmentSlot(
       remainingSpots: 0,
       maxCapacity,
       blockedByExclusive: false,
+      unavailableKind: "window",
     };
   }
 
@@ -321,6 +328,11 @@ function evaluateAppointmentSlot(
     remainingSpots: availability.remainingSpots,
     maxCapacity: availability.maxCapacity,
     blockedByExclusive: availability.blockedByExclusive,
+    unavailableKind: availability.available
+      ? null
+      : availability.blockedByExclusive
+        ? "exclusive"
+        : "full",
   };
 }
 
@@ -371,7 +383,34 @@ export default function DashboardPage() {
     [vehicleType],
   );
 
+  const requestSeqRef = useRef(0);
+  const availSeqRef = useRef(0);
+  const broadcastRef = useRef<BroadcastChannel | null>(null);
+
+  const notifyAvailabilityUpdated = useCallback(() => {
+    try {
+      broadcastRef.current?.postMessage({ type: "availability-updated" });
+    } catch {
+      // Ignore BroadcastChannel errors in unsupported contexts
+    }
+  }, []);
+
+  const refreshAvailability = useCallback(async () => {
+    if (!getToken()) return;
+    const seq = ++availSeqRef.current;
+    try {
+      const data = await apiFetch<OccupiedSlot[]>("/appointments/availability");
+      if (seq === availSeqRef.current) {
+        setOccupiedSlots(data);
+      }
+    } catch {
+      // Keep existing slots on transient polling error
+    }
+  }, []);
+
   const loadAll = useCallback(async (silent = false) => {
+    if (!getToken()) return;
+    const seq = ++requestSeqRef.current;
     if (!silent) {
       setLoading(true);
       setError(null);
@@ -387,12 +426,21 @@ export default function DashboardPage() {
           ),
         ]);
 
+      if (seq !== requestSeqRef.current) return;
+
       setVehicles(vehiclesData);
       setServices(servicesData);
       setAppointments(appointmentsData);
-      setOccupiedSlots(
-        availabilityData ?? mapAppointmentsToOccupiedSlots(appointmentsData),
-      );
+      if (availabilityData) {
+        availSeqRef.current += 1;
+        setOccupiedSlots(availabilityData);
+      } else {
+        setOccupiedSlots((prev) =>
+          prev.length > 0
+            ? prev
+            : mapAppointmentsToOccupiedSlots(appointmentsData),
+        );
+      }
 
       if (vehiclesData.length > 0) {
         setSelectedVehicleId((prev) =>
@@ -400,6 +448,7 @@ export default function DashboardPage() {
         );
       }
     } catch (err) {
+      if (seq !== requestSeqRef.current) return;
       if (!silent) {
         setError(
           err instanceof Error
@@ -408,7 +457,7 @@ export default function DashboardPage() {
         );
       }
     } finally {
-      if (!silent) {
+      if (seq === requestSeqRef.current && !silent) {
         setLoading(false);
       }
     }
@@ -432,7 +481,24 @@ export default function DashboardPage() {
       void loadAll();
     });
 
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        channel = new BroadcastChannel("carwash-availability");
+        broadcastRef.current = channel;
+        channel.onmessage = () => {
+          if (getToken()) {
+            void refreshAvailability();
+          }
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
     const handleAuthChange = () => {
+      requestSeqRef.current += 1;
+      availSeqRef.current += 1;
       setFeedback(null);
       setError(null);
       setLastUpdatedId(null);
@@ -452,8 +518,13 @@ export default function DashboardPage() {
 
     const handleRefreshAvailability = () => {
       if (document.visibilityState === "hidden" || !getToken()) return;
-      void loadAll(true);
+      void refreshAvailability();
     };
+
+    const pollInterval = window.setInterval(() => {
+      if (document.visibilityState === "hidden" || !getToken()) return;
+      void refreshAvailability();
+    }, 4000);
 
     window.addEventListener("carwash-auth-change", handleAuthChange);
     window.addEventListener("storage", handleAuthChange);
@@ -463,6 +534,11 @@ export default function DashboardPage() {
     return () => {
       window.cancelAnimationFrame(frame);
       window.cancelAnimationFrame(loadFrame);
+      window.clearInterval(pollInterval);
+      if (channel) {
+        channel.close();
+        broadcastRef.current = null;
+      }
       window.removeEventListener("carwash-auth-change", handleAuthChange);
       window.removeEventListener("storage", handleAuthChange);
       window.removeEventListener("focus", handleRefreshAvailability);
@@ -471,7 +547,7 @@ export default function DashboardPage() {
         handleRefreshAvailability,
       );
     };
-  }, [loadAll, router]);
+  }, [loadAll, refreshAvailability, router]);
 
   useEffect(() => {
     if (!feedback) return;
@@ -649,14 +725,15 @@ export default function DashboardPage() {
       setFeedback(
         `Agendamento solicitado! Chegue até às ${arrivalDeadline} (${ARRIVAL_TOLERANCE_MIN} min antes) para confirmar.`,
       );
-      await loadAll();
+      notifyAvailabilityUpdated();
+      await loadAll(true);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Erro ao criar agendamento.";
       if (/conflit|ocupad|indispon|lotad|exclusiv|já existe|agendad/i.test(message)) {
         setError(message);
         setSelectedTime("");
-        await loadAll(true);
+        await refreshAvailability();
       } else {
         setError(message);
       }
@@ -679,7 +756,8 @@ export default function DashboardPage() {
       setSelectedAppointment(null);
       setLastUpdatedId(id);
       setFeedback("Agendamento cancelado com sucesso.");
-      await loadAll();
+      notifyAvailabilityUpdated();
+      await loadAll(true);
     } catch (err) {
       setError(
         err instanceof Error
@@ -1045,6 +1123,7 @@ export default function DashboardPage() {
                               setSelectedDateKey(opt.key);
                               setSelectedTime("");
                               setError(null);
+                              void refreshAvailability();
                             }}
                             className={`flex min-h-[64px] min-w-[66px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-xl border px-3 py-2 transition-colors ${
                               active
@@ -1118,17 +1197,19 @@ export default function DashboardPage() {
                               setSelectedTime(slot.time);
                               setError(null);
                             }}
-                            className={`inline-flex min-h-[48px] flex-col items-center justify-center rounded-xl border px-1 py-1 font-mono text-xs font-semibold tabular-nums transition-colors ${
+                            className={`inline-flex min-h-[50px] flex-col items-center justify-center rounded-xl border px-1 py-1 font-mono text-xs font-semibold tabular-nums transition-colors ${
                               slot.disabled
-                                ? "cursor-not-allowed border-slate-100 bg-slate-100 text-slate-400 line-through"
+                                ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
                                 : active
                                   ? "cursor-pointer border-[#0369a1] bg-[#0369a1] text-white"
                                   : isPartial
-                                    ? "cursor-pointer border-amber-300 bg-amber-50/70 text-amber-900 hover:border-amber-400 hover:bg-amber-50"
+                                    ? "cursor-pointer border-amber-300 bg-amber-50/80 text-amber-900 hover:border-amber-400 hover:bg-amber-50"
                                     : "cursor-pointer border-slate-200 bg-white text-slate-800 hover:border-sky-400 hover:bg-sky-50"
                             }`}
                           >
-                            <span>{slot.time}</span>
+                            <span className={slot.disabled ? "line-through" : ""}>
+                              {slot.time}
+                            </span>
                             {isPartial && (
                               <span
                                 className={`font-sans text-[10px] font-medium leading-tight ${
@@ -1136,6 +1217,16 @@ export default function DashboardPage() {
                                 }`}
                               >
                                 1 vaga
+                              </span>
+                            )}
+                            {slot.disabled && slot.unavailableKind === "full" && (
+                              <span className="font-sans text-[10px] font-medium leading-tight text-slate-500">
+                                Lotado
+                              </span>
+                            )}
+                            {slot.disabled && slot.unavailableKind === "exclusive" && (
+                              <span className="font-sans text-[10px] font-medium leading-tight text-slate-500">
+                                Exclusivo
                               </span>
                             )}
                           </button>

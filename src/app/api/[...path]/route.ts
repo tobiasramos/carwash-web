@@ -73,9 +73,10 @@ const globalStore = globalThis as typeof globalThis & {
 function getStore(): MockStore {
   if (!globalStore.__carwashMockStore) {
     const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    if (tomorrow.getDay() === 0) tomorrow.setDate(tomorrow.getDate() + 1);
-    tomorrow.setHours(10, 0, 0, 0);
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    if (tomorrow.getUTCDay() === 0) tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    // 13:00 UTC = 10:00 BRT (inside 08:00-17:00 in both UTC and Brazil timezones)
+    tomorrow.setUTCHours(13, 0, 0, 0);
     const tomorrowEnd = new Date(tomorrow.getTime() + 45 * 60_000);
 
     globalStore.__carwashMockStore = {
@@ -228,6 +229,12 @@ function hydrateAppointment(apt: MockAppointment, store: MockStore) {
   };
 }
 
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+  Pragma: "no-cache",
+  Expires: "0",
+};
+
 function getOccupiedSlots(store: MockStore): OccupiedSlot[] {
   return store.appointments
     .filter((apt) => apt.status !== "CANCELLED")
@@ -297,7 +304,7 @@ export async function GET(
       return true;
     });
 
-    return NextResponse.json(slots);
+    return NextResponse.json(slots, { headers: NO_STORE_HEADERS });
   }
 
   if (route === "/appointments") {
@@ -311,7 +318,7 @@ export async function GET(
           new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime(),
       )
       .map((apt) => hydrateAppointment(apt, store));
-    return NextResponse.json(hydrated);
+    return NextResponse.json(hydrated, { headers: NO_STORE_HEADERS });
   }
 
   return NextResponse.json({ message: "Rota não encontrada." }, { status: 404 });

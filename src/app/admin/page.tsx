@@ -198,6 +198,15 @@ export default function AdminPage() {
         prev && prev.id === appointmentId ? { ...prev, status: newStatus } : prev,
       );
       setFeedback("Status do agendamento atualizado.");
+      if (typeof BroadcastChannel !== "undefined") {
+        try {
+          const ch = new BroadcastChannel("carwash-availability");
+          ch.postMessage({ type: "availability-updated" });
+          ch.close();
+        } catch {
+          // Ignore BroadcastChannel errors
+        }
+      }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Erro ao atualizar status.",
